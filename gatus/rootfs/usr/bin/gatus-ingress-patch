@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# Home Assistant App: Gatus
+# Makes a copy of the Gatus web app that works under the Ingress path
+#
+# Gatus serves its web app from / only: the app fetches /api/v1/..., its router
+# and webpack are built for /, and it has no setting for another path. Ingress
+# serves the app from /api/hassio_ingress/<token>/, so those paths are rewritten
+# in a copy of the app's JavaScript, which nginx serves in place of the
+# original. The index page is rewritten by nginx itself.
+#
+# Usage: gatus-ingress-patch <Gatus URL> <Ingress path> <output folder>
+#   e.g. gatus-ingress-patch http://127.0.0.1:8080 /api/hassio_ingress/abc /tmp/web
+#
+# Fails if any rewrite finds nothing to change, so a Gatus update that changes
+# its web app is caught by CI rather than showing a blank Ingress panel.
+# ==============================================================================
+set -o errexit -o nounset -o pipefail
+
+if [[ "$#" -ne 3 ]]; then
+    echo "Usage: ${0##*/} <Gatus URL> <Ingress path> <output folder>" >&2
+    exit 2
+fi
+
+declare -r gatus_url="${1%/}"
+declare -r ingress="${2%/}"
+declare -r output="${3}"
+declare -r app_js="${output}/js/app.js"
+declare original
+declare patched
+
+# The Ingress path is put into sed replacements, so only allow the characters
+# the Supervisor uses: /api/hassio_ingress/ and a URL-safe token
+if [[ ! "${ingress}" =~ ^/[A-Za-z0-9_/-]+$ ]]; then
+    echo "Not an Ingress path: ${ingress}" >&2
+    exit 2
+fi
+
+mkdir -p "${output}/js"
+curl --silent --show-error --fail --max-time 30 \
+    --output "${app_js}" "${gatus_url}/js/app.js"
+
+# Each rewrite: a description, then a sed -E expression
+declare -ra rewrites=(
+    # fetch("/api/v1/config") and the like
+    'API requests in quotes'
+    "s|\"/api/v1/|\"${ingress}/api/v1/|g"
+    # fetch(`/api/v1/endpoints/${key}/statuses`) and the badge URLs
+    'API requests in template strings'
+    "s|\`/api/v1/|\`${ingress}/api/v1/|g"
+    # createWebHistory("/"), minified to history:(0,x.y)("/"). Router
+    # navigation, such as router.push("/endpoints/..."), is relative to it
+    'Router base path'
+    "s|(history:\\(0,[A-Za-z_\$][A-Za-z0-9_\$]*\\.[A-Za-z_\$][A-Za-z0-9_\$]*\\)\\()\"/\"\\)|\\1\"${ingress}/\")|"
+    # Webpack's public path (__webpack_require__.p = "/"), used for images
+    'Webpack public path'
+    "s|([A-Za-z_\$][A-Za-z0-9_\$]*\\.p=)\"/\"|\\1\"${ingress}/\"|"
+)
+
+for ((i = 0; i < ${#rewrites[@]}; i += 2)); do
+    original="$(<"${app_js}")"
+    sed -E -i "${rewrites[i + 1]}" "${app_js}"
+    patched="$(<"${app_js}")"
+    if [[ "${original}" == "${patched}" ]]; then
+        echo "Gatus web app: found nothing to rewrite for: ${rewrites[i]}" >&2
+        exit 1
+    fi
+done

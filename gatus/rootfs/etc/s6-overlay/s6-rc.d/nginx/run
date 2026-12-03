@@ -1,0 +1,77 @@
+#!/command/with-contenv bashio
+# shellcheck shell=bash
+# ==============================================================================
+# Home Assistant App: Gatus
+# Runs nginx, which serves Gatus to Home Assistant Ingress
+# ==============================================================================
+# Where Gatus listens: its default port, web.port in its configuration
+declare -r GATUS_PORT=8080
+declare -r GATUS_URL="http://127.0.0.1:${GATUS_PORT}"
+declare -r WEB_DIR="/var/run/nginx/gatus"
+declare -r SERVERS_DIR="/var/run/nginx/servers"
+declare ingress_entry
+declare ingress_port
+
+ingress_entry="$(bashio::app.ingress_entry)"
+ingress_port="$(bashio::app.ingress_port)"
+
+bashio::log.info "Waiting for Gatus on port ${GATUS_PORT}..."
+bashio::net.wait_for "${GATUS_PORT}" 127.0.0.1 300
+if ! curl --silent --fail --max-time 10 --output /dev/null "${GATUS_URL}/health"; then
+    bashio::exit.nok \
+        "Gatus isn't answering on port ${GATUS_PORT}. Leave web.port and web.address unset in its configuration, so the sidebar panel can reach it"
+fi
+
+# Gatus only works from /, so serve a copy of its web app rewritten for the
+# Ingress path
+rm -rf "${WEB_DIR}"
+if ! gatus-ingress-patch "${GATUS_URL}" "${ingress_entry}" "${WEB_DIR}"; then
+    bashio::exit.nok "Could not prepare the Gatus web app for the sidebar panel"
+fi
+
+mkdir -p "${SERVERS_DIR}"
+cat > "${SERVERS_DIR}/ingress.conf" <<NGINX
+server {
+    listen ${ingress_port} default_server;
+
+    # Only the Supervisor's Ingress proxy
+    allow 172.30.32.2;
+    deny all;
+
+    # The web app, rewritten for the Ingress path
+    location = /js/app.js {
+        alias ${WEB_DIR}/js/app.js;
+        default_type application/javascript;
+        add_header Cache-Control "no-cache";
+    }
+
+    # The web app manifest, whose icons and start URL are paths from /
+    location = /manifest.json {
+        proxy_pass ${GATUS_URL};
+        proxy_set_header Accept-Encoding "";
+        sub_filter_types application/json;
+        sub_filter_once off;
+        sub_filter '"/' '"${ingress_entry}/';
+    }
+
+    location / {
+        proxy_pass ${GATUS_URL};
+        proxy_http_version 1.1;
+        proxy_set_header Host \$host;
+        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto \$scheme;
+        # Uncompressed, so the page can be rewritten
+        proxy_set_header Accept-Encoding "";
+
+        # Point the page's own links and scripts at the Ingress path
+        sub_filter_once off;
+        sub_filter 'href="/' 'href="${ingress_entry}/';
+        sub_filter 'src="/' 'src="${ingress_entry}/';
+    }
+}
+NGINX
+
+bashio::log.info "Starting the Gatus sidebar panel on port ${ingress_port}..."
+
+# Run nginx, exec so it receives the stop signal from s6
+exec nginx

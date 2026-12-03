@@ -1,0 +1,11 @@
+---
+configuration:
+  log_level:
+    name: Log level
+    description: >-
+      How much Gatus writes to the app log. DEBUG shows the most, FATAL only
+      errors that stop Gatus
+network:
+  8080/tcp: >-
+    Gatus web interface and API, for opening the status page outside Home
+    Assistant. Not needed for the sidebar panel

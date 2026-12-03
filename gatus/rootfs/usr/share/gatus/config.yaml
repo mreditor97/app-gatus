@@ -1,0 +1,26 @@
+---
+# Gatus configuration, created by the Home Assistant app on its first start.
+# Edit this file, or add more *.yaml files next to it: Gatus merges them all,
+# and picks up changes without a restart.
+# All the options: https://github.com/TwiN/gatus#configuration
+#
+# Leave web.port and web.address unset: the Home Assistant sidebar panel
+# reaches Gatus on its default port, 8080.
+
+# Keep the results across restarts, in the app's own data folder
+storage:
+  type: sqlite
+  path: /data/gatus.db
+
+ui:
+  title: Gatus | Home Assistant
+  header: Gatus
+
+endpoints:
+  - name: Home Assistant
+    group: Home Assistant
+    url: http://homeassistant:8123/manifest.json
+    interval: 1m
+    conditions:
+      - '[STATUS] == 200'
+      - '[RESPONSE_TIME] < 1000'

@@ -1,0 +1,29 @@
+#!/command/with-contenv bashio
+# shellcheck shell=bash
+# ==============================================================================
+# Home Assistant App: Gatus
+# Runs Gatus
+# ==============================================================================
+# The app config folder, /addon_configs/<repository>_gatus on the host
+declare -r CONFIG_DIR="/config"
+declare -r EXAMPLE_CONFIG="/usr/share/gatus/config.yaml"
+
+bashio::log.info "Starting Gatus..."
+
+# Gatus reads every *.yaml and *.yml file in the folder and merges them. Start
+# from the example on the first run, so Gatus has an endpoint to show
+if ! find "${CONFIG_DIR}" -type f \( -name '*.yaml' -o -name '*.yml' \) \
+    -print -quit | grep -q .; then
+    bashio::log.info "No Gatus configuration found, creating ${CONFIG_DIR}/config.yaml"
+    cp "${EXAMPLE_CONFIG}" "${CONFIG_DIR}/config.yaml"
+fi
+
+export GATUS_CONFIG_PATH="${CONFIG_DIR}"
+GATUS_LOG_LEVEL="$(bashio::config 'log_level')"
+export GATUS_LOG_LEVEL
+
+# Gatus writes relative paths from its working folder, so keep it in /data
+cd /data || bashio::exit.nok "Could not open /data"
+
+# Run Gatus, exec so it receives the stop signal from s6
+exec /usr/bin/gatus

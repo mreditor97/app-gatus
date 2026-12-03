@@ -1,0 +1,56 @@
+---
+name: Gatus
+
+# yamllint disable-line rule:truthy
+on:
+  pull_request:
+  push:
+    branches:
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ingress:
+    name: Ingress rewrite
+    runs-on: ubuntu-latest
+    steps:
+      - name: ⤵️ Check out code from GitHub
+        # actions/checkout v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          # Nothing is pushed, so the token isn't kept in the checkout
+          persist-credentials: false
+      - name: 🚀 Start the Gatus image the app copies its binary from
+        # A Gatus update can change its web app. The sidebar panel only works
+        # if every rewrite in gatus-ingress-patch still finds what it changes
+        run: |
+          image=$(sed -nE 's/^FROM (\S+) AS gatus$/\1/p' gatus/Dockerfile)
+          if [[ -z "${image}" ]]; then
+            echo "::error ::No Gatus image found in gatus/Dockerfile"
+            exit 1
+          fi
+          echo "Using ${image}"
+          docker run --detach --name gatus --publish 8080:8080 "${image}"
+          for _ in $(seq 60); do
+            if curl --silent --fail --output /dev/null \
+              http://127.0.0.1:8080/health; then
+              exit 0
+            fi
+            sleep 1
+          done
+          docker logs gatus
+          exit 1
+      - name: 🚀 Check the web app can be rewritten for Ingress
+        run: |
+          gatus/rootfs/usr/bin/gatus-ingress-patch \
+            http://127.0.0.1:8080 \
+            /api/hassio_ingress/abcDEF123_-xyz \
+            "${RUNNER_TEMP}/web"
+          # Every API request and the router now start from the Ingress path
+          if grep -E '["`]/api/v1/' "${RUNNER_TEMP}/web/js/app.js"; then
+            echo "::error ::API requests from / are left in the web app"
+            exit 1
+          fi
