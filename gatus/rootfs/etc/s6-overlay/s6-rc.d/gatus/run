@@ -7,6 +7,8 @@
 # The app config folder, app_configs/<repository>_gatus in the Samba share
 declare -r CONFIG_DIR="/config"
 declare -r EXAMPLE_CONFIG="/usr/share/gatus/config.yaml"
+# Written from the app options on every start. JSON, which Gatus reads as YAML
+declare -r OPTIONS_CONFIG="${CONFIG_DIR}/app-options.yaml"
 
 bashio::log.info "Starting Gatus..."
 
@@ -14,10 +16,53 @@ bashio::log.info "Starting Gatus..."
 # from the example on the first run, so Gatus has an endpoint to show
 # (-n: never overwrite a config.yaml, should find have failed to look)
 if [[ -z "$(find "${CONFIG_DIR}" -type f \( -name '*.yaml' -o -name '*.yml' \) \
-    -print 2>/dev/null | head -n 1)" ]]; then
+    ! -path "${OPTIONS_CONFIG}" -print 2>/dev/null | head -n 1)" ]]; then
     bashio::log.info "No Gatus configuration found, creating ${CONFIG_DIR}/config.yaml"
     cp -n "${EXAMPLE_CONFIG}" "${CONFIG_DIR}/config.yaml"
 fi
+
+# The settings from the app's Configuration tab, merged by Gatus with the
+# user's files. Gatus replaces ${NAME} with environment variables, so a $ in an
+# option is written as $$. The Supervisor token stays a variable, so it is
+# never written to the config folder
+bashio::log.info "Writing the app options to ${OPTIONS_CONFIG}"
+jq '
+    def text: gsub("\\$"; "$$");
+    def conditions:
+        if (.conditions // "" | test("\\S")) then
+            .conditions | split("&&") | map(gsub("^\\s+|\\s+$"; "") | text)
+                | map(select(. != ""))
+        elif (.url | test("^https?://")) then ["[STATUS] == 200"]
+        else ["[CONNECTED] == true"]
+        end;
+    . as $options
+    | {
+        "skip-invalid-config-update": true,
+        storage: {type: "sqlite", path: "/data/gatus.db"}
+    }
+    + (if $options.homeassistant_alerts then {
+        alerting: {homeassistant: {
+            url: "http://supervisor/core",
+            token: "${SUPERVISOR_TOKEN}"
+        }}
+    } else {} end)
+    + ($options.ui // {}
+        | with_entries(select(.value != null and .value != ""))
+        | with_entries(.key |= gsub("_"; "-") | .value |= text)
+        | if . == {} then {} else {ui: .} end)
+    + (if ($options.endpoints // []) == [] then {} else {
+        endpoints: [$options.endpoints[] | {
+            name: (.name | text),
+            url: (.url | text),
+            conditions: conditions
+        }
+        + (if (.group // "") != "" then {group: (.group | text)} else {} end)
+        + (if (.interval // "") != "" then {interval: .interval} else {} end)
+        + (if .alert and $options.homeassistant_alerts then
+            {alerts: [{type: "homeassistant", "send-on-resolved": true}]}
+        else {} end)]
+    } end)
+' /data/options.json > "${OPTIONS_CONFIG}"
 
 export GATUS_CONFIG_PATH="${CONFIG_DIR}"
 GATUS_LOG_LEVEL="$(bashio::config 'log_level')"

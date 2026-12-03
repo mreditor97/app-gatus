@@ -10,41 +10,70 @@
 
 ## How to use
 
-1. Start the app.
-2. Turn on **Show in sidebar** on the app page, and open **Gatus** from the sidebar.
-3. On the first start the app creates an example configuration that checks Home Assistant itself. Edit it to add your
-   own services (see below).
-4. Check the app log output if a change doesn't show up: Gatus logs why it refused a configuration, and keeps
-   running with the last one that worked.
+1. Add the services to check under **Endpoints** on the app's **Configuration** tab, or in the Gatus files (below).
+2. Start the app.
+3. Turn on **Show in sidebar** on the app page, and open **Gatus** from the sidebar.
 
 ## Configuration
 
-App configuration:
+Simple checks and the dashboard texts are set on the app's **Configuration** tab. Anything more (other kinds of check,
+other alert services, maintenance windows and so on) goes in Gatus's own files. Both can be used together.
 
 ```yaml
+endpoints:
+  - name: Router # Name shown on the dashboard
+    url: http://192.168.1.1 # https://..., http://... or tcp://host:port
+    group: Network # Group shown on the dashboard (optional)
+    interval: 30s # How often to check, default 60s (optional)
+    conditions: "[STATUS] == 200 && [RESPONSE_TIME] < 500" # (optional, see below)
+    alert: true # Fire a gatus_alert event in Home Assistant (optional)
+homeassistant_alerts: true # Let endpoints alert Home Assistant
+ui:
+  title: Gatus # Browser tab title (optional)
+  header: Gatus # Text at the top of the dashboard (optional)
+  dashboard_heading: Health Dashboard # (optional)
+  dashboard_subheading: Monitor the health of your endpoints # (optional)
 log_level: INFO # DEBUG, INFO, WARN, ERROR or FATAL
 ```
 
-### Gatus configuration
+`conditions` are [Gatus conditions][gatus-conditions] joined with `&&`. Left empty, an `http(s)` URL has to answer
+`200` and any other URL has to connect.
 
-What Gatus monitors is set in its own configuration file, `config.yaml`, in the app's configuration folder. Reach it
-with the Samba share, Studio Code Server or File editor app, in the `app_configs` folder (`addon_configs` on Home
-Assistant versions from before the add-on to app rename), in the folder ending in `_gatus`. Inside the app it is
-`/config`.
+A `$` in an option is kept as it is.
 
-On the first start the app writes an example `config.yaml`:
+### Alerts in Home Assistant
+
+With `homeassistant_alerts` on, an endpoint with `alert: true` fires a `gatus_alert` event in Home Assistant when it
+goes down (after 3 failed checks in a row) and when it comes back. The app sends it through the Supervisor, so no
+token is needed. Use it in an automation:
 
 ```yaml
-skip-invalid-config-update: true
+triggers:
+  - trigger: event
+    event_type: gatus_alert
+actions:
+  - action: notify.notify
+    data:
+      title: "Gatus: {{ trigger.event.data.event_data.endpoint }}"
+      message: "{{ trigger.event.data.event_data.status }}"
+```
 
-storage:
-  type: sqlite
-  path: /data/gatus.db
+In the Gatus files, add `alerts: [{type: homeassistant, send-on-resolved: true}]` to an endpoint for the same.
 
-ui:
-  title: Gatus | Home Assistant
-  header: Gatus
+### Gatus files
 
+The Gatus files are in the app's configuration folder. Reach it with the Samba share, Studio Code Server or File editor
+app, in the `app_configs` folder (`addon_configs` on Home Assistant versions from before the add-on to app rename), in
+the folder ending in `_gatus`. Inside the app it is `/config`.
+
+Every `*.yaml` and `*.yml` file in the folder, and in folders inside it, is read and merged, so you can split endpoints
+over several files. Gatus checks for changes every 30 seconds and applies them without a restart. If a change is
+invalid, the log says why and Gatus keeps running with the last configuration that worked. See the
+[Gatus documentation][gatus-config] for every option.
+
+On the first start the app writes an example `config.yaml` that checks Home Assistant itself:
+
+```yaml
 endpoints:
   - name: Home Assistant
     group: Home Assistant
@@ -53,33 +82,36 @@ endpoints:
     conditions:
       - "[STATUS] == 200"
       - "[RESPONSE_TIME] < 1000"
+    alerts:
+      - type: homeassistant
+        send-on-resolved: true
 ```
 
-Every `*.yaml` and `*.yml` file in the folder, and in folders inside it, is read and merged, so you can split endpoints
-over several files. Gatus checks for changes every 30 seconds and applies them without a restart.
-
-Keep `skip-invalid-config-update: true` from the example. Without it, Gatus stops when it reads an invalid file, and
-the app stops with it, so a typo saved mid-edit would stop all monitoring. See the [Gatus documentation][gatus-config] for every option, including endpoints,
-conditions and alerting.
+It is only written when the folder has no YAML files of yours, so your changes are never overwritten. To get it back,
+remove every `*.yaml` and `*.yml` file in the folder, including in folders inside it.
 
 If your Home Assistant serves HTTPS itself (an `ssl_certificate` in its `http` configuration), change the example's
 URL to `https://homeassistant:8123/manifest.json` and add `client: { insecure: true }` to it, as the certificate
 won't be for the name `homeassistant`.
 
-The example is only written when the folder has no YAML files, so your changes are never overwritten. To get it back,
-remove every `*.yaml` and `*.yml` file in the folder, including in folders inside it.
+The app writes `app-options.yaml` in the folder on every start, from the Configuration tab. Don't edit it: change the
+options instead. A setting can only be in one place, so leave these out of your files, or Gatus refuses the
+configuration:
 
-Keep `storage.path` in `/data`: it is kept across restarts and app updates and included in backups. Without `storage`,
-Gatus keeps its results in memory and loses them on restart.
+- `storage`: the app keeps results in SQLite at `/data/gatus.db`, which is kept across restarts and app updates and
+  included in backups.
+- `skip-invalid-config-update`: the app turns it on, so an invalid edit doesn't stop Gatus.
+- `alerting.homeassistant`, while `homeassistant_alerts` is on.
+- Any `ui` setting you set on the Configuration tab.
 
-Leave the `web` settings (`web.port`, `web.address`, `web.tls`) unset. The sidebar panel reaches Gatus over plain
-HTTP on its default port, `8080`, and the log says so if Gatus doesn't answer there.
+Leave the `web` settings (`web.port`, `web.address`, `web.tls`) unset as well. The sidebar panel reaches Gatus over
+plain HTTP on its default port, `8080`, and the log says so if Gatus doesn't answer there.
 
 The Home Assistant `/ssl` folder is mounted read-only at `/ssl`, for example for an endpoint's client certificate.
 
 ### Secrets
 
-Gatus replaces `${NAME}` in its configuration with environment variables, not with Home Assistant's `secrets.yaml`.
+In the Gatus files, `${NAME}` is replaced with an environment variable, not with Home Assistant's `secrets.yaml`.
 Write a literal `$` as `$$`.
 
 ## Sidebar panel
@@ -105,4 +137,5 @@ doesn't work in the panel at all.
 Report problems in the [issue tracker][issue] on GitHub.
 
 [gatus-config]: https://github.com/TwiN/gatus#configuration
+[gatus-conditions]: https://github.com/TwiN/gatus#conditions
 [issue]: https://github.com/mreditor97/app-gatus/issues
