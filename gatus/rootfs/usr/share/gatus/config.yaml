@@ -7,6 +7,10 @@
 # Leave web.port and web.address unset: the Home Assistant sidebar panel
 # reaches Gatus on its default port, 8080.
 
+# Keep running with the last good configuration when an edited file is
+# invalid, and log why. Without this Gatus stops on the first typo
+skip-invalid-config-update: true
+
 # Keep the results across restarts, in the app's own data folder
 storage:
   type: sqlite

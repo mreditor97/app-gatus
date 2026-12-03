@@ -2,15 +2,15 @@
 # shellcheck shell=bash
 # ==============================================================================
 # Home Assistant App: Gatus
-# Take down the S6 supervision tree when nginx fails
+# Log when nginx stops. s6 starts it again. The container is left up, so a
+# problem with the sidebar panel doesn't stop Gatus monitoring
 # ==============================================================================
 
 declare APP_EXIT_CODE=${1}
 
 if [[ "${APP_EXIT_CODE}" -ne 0 ]] && [[ "${APP_EXIT_CODE}" -ne 256 ]]; then
-    bashio::log.warning "Halt nginx with exit code ${APP_EXIT_CODE}"
-    echo "${APP_EXIT_CODE}" > /run/s6-linux-init-container-results/exitcode
-    exec /run/s6/basedir/bin/halt
+    bashio::log.warning "nginx stopped with exit code ${APP_EXIT_CODE}, starting it again"
+    exit 0
 fi
 
 bashio::log.info "nginx exiting"

@@ -44,13 +44,21 @@ jobs:
           docker logs gatus
           exit 1
       - name: 🚀 Check the web app can be rewritten for Ingress
+        env:
+          INGRESS: /api/hassio_ingress/abcDEF123_-xyz
         run: |
           gatus/rootfs/usr/bin/gatus-ingress-patch \
-            http://127.0.0.1:8080 \
-            /api/hassio_ingress/abcDEF123_-xyz \
-            "${RUNNER_TEMP}/web"
-          # Every API request and the router now start from the Ingress path
-          if grep -E '["`]/api/v1/' "${RUNNER_TEMP}/web/js/app.js"; then
-            echo "::error ::API requests from / are left in the web app"
+            http://127.0.0.1:8080 "${INGRESS}" "${RUNNER_TEMP}/web"
+          # Every request to Gatus now starts from the Ingress path. Paths
+          # from / that are left are router routes, which are relative to the
+          # rewritten router base, the OIDC login, which can't work in the
+          # panel anyway, and the end of a regular expression (/g). Anything
+          # else is new, and needs a look
+          left=$(grep -oE "[\"'\`]/[A-Za-z][^\"'\`]*" \
+            "${RUNNER_TEMP}/web/js/app.js" \
+            | grep -vF "${INGRESS}/" \
+            | grep -vE "^./(endpoints|suites)/|^./oidc/login$|^./g,$" || true)
+          if [[ -n "${left}" ]]; then
+            echo "::error ::Paths from / left in the web app: ${left}"
             exit 1
           fi

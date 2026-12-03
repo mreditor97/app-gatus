@@ -4,7 +4,7 @@
 # Home Assistant App: Gatus
 # Runs Gatus
 # ==============================================================================
-# The app config folder, /addon_configs/<repository>_gatus on the host
+# The app config folder, app_configs/<repository>_gatus in the Samba share
 declare -r CONFIG_DIR="/config"
 declare -r EXAMPLE_CONFIG="/usr/share/gatus/config.yaml"
 
@@ -12,10 +12,11 @@ bashio::log.info "Starting Gatus..."
 
 # Gatus reads every *.yaml and *.yml file in the folder and merges them. Start
 # from the example on the first run, so Gatus has an endpoint to show
-if ! find "${CONFIG_DIR}" -type f \( -name '*.yaml' -o -name '*.yml' \) \
-    -print -quit | grep -q .; then
+# (-n: never overwrite a config.yaml, should find have failed to look)
+if [[ -z "$(find "${CONFIG_DIR}" -type f \( -name '*.yaml' -o -name '*.yml' \) \
+    -print 2>/dev/null | head -n 1)" ]]; then
     bashio::log.info "No Gatus configuration found, creating ${CONFIG_DIR}/config.yaml"
-    cp "${EXAMPLE_CONFIG}" "${CONFIG_DIR}/config.yaml"
+    cp -n "${EXAMPLE_CONFIG}" "${CONFIG_DIR}/config.yaml"
 fi
 
 export GATUS_CONFIG_PATH="${CONFIG_DIR}"

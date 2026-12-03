@@ -15,21 +15,43 @@ declare ingress_port
 ingress_entry="$(bashio::app.ingress_entry)"
 ingress_port="$(bashio::app.ingress_port)"
 
+mkdir -p "${SERVERS_DIR}"
+
+# Show why the sidebar panel can't work, rather than stop the app: Gatus keeps
+# monitoring and alerting without it
+fallback() {
+    bashio::log.error "${1}"
+    cat > "${SERVERS_DIR}/ingress.conf" <<NGINX
+server {
+    listen ${ingress_port} default_server;
+    allow 172.30.32.2;
+    deny all;
+    default_type text/plain;
+    location / {
+        return 503 "The Gatus sidebar panel couldn't start: ${1}
+Gatus itself is still running. See the app log for details.
+";
+    }
+}
+NGINX
+    exec nginx
+}
+
 bashio::log.info "Waiting for Gatus on port ${GATUS_PORT}..."
 bashio::net.wait_for "${GATUS_PORT}" 127.0.0.1 300
 if ! curl --silent --fail --max-time 10 --output /dev/null "${GATUS_URL}/health"; then
+    # s6 starts this service again, to wait once more
     bashio::exit.nok \
-        "Gatus isn't answering on port ${GATUS_PORT}. Leave web.port and web.address unset in its configuration, so the sidebar panel can reach it"
+        "Gatus isn't answering on port ${GATUS_PORT}. Leave web.port, web.address and web.tls unset in its configuration, so the sidebar panel can reach it"
 fi
 
 # Gatus only works from /, so serve a copy of its web app rewritten for the
 # Ingress path
 rm -rf "${WEB_DIR}"
 if ! gatus-ingress-patch "${GATUS_URL}" "${ingress_entry}" "${WEB_DIR}"; then
-    bashio::exit.nok "Could not prepare the Gatus web app for the sidebar panel"
+    fallback "This version of Gatus's web app couldn't be rewritten for the Ingress path."
 fi
 
-mkdir -p "${SERVERS_DIR}"
 cat > "${SERVERS_DIR}/ingress.conf" <<NGINX
 server {
     listen ${ingress_port} default_server;
