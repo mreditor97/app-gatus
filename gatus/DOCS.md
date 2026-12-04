@@ -135,8 +135,15 @@ Choose its login under **Status page login** (`auth`):
 - `basic`: a username and password, asked for by the browser.
 - `oidc`: sign in with an OpenID Connect provider, such as Authentik, Authelia, Keycloak, Pocket ID or Google.
 
-With any login, the health check (`/health`) and the badges and charts made for embedding stay public, as with Gatus's
-own login. Everything else, including the dashboard and its data, needs the login. If the login options are incomplete,
+With any login, some addresses stay public, as with Gatus's own login:
+
+- the health check (`/health`) and Gatus's metrics (`/metrics`, only if you turn on `metrics` in your Gatus files),
+  for `GET` only;
+- the badges and charts made for embedding, for `GET` only;
+- results pushed to [external endpoints][gatus-external] (`POST /api/v1/endpoints/<key>/external`), which Gatus checks
+  against the endpoint's own token.
+
+Everything else, including the dashboard and its data, needs the login. If the login options are incomplete,
 the port answers `503` and the log says what is missing; it never serves the status page without the login.
 
 Set the login here rather than in Gatus's own `security` options. Those would apply to the sidebar panel too, so leave
@@ -165,7 +172,7 @@ auth:
   external_url: https://status.example.com # Where people open the status page
   allowed_groups: Gatus users # Optional: only these groups, separated by commas
   allowed_email_domains: example.com # Optional: only these email domains, separated by commas
-  scope: openid email profile # Optional, this is the default
+  scope: openid email profile offline_access # Optional, this is the default
 ```
 
 In Authentik:
@@ -175,7 +182,9 @@ In Authentik:
    `https://status.example.com/oauth2/callback`.
 3. Create an application that uses the provider. `issuer_url` is
    `https://<authentik>/application/o/<application slug>/`, including the `/` at the end.
-4. Copy the provider's client ID and client secret into the app options.
+4. Make sure the provider's **Scopes** include `offline_access`, next to `openid`, `email` and `profile`. Without it
+   Authentik gives no refresh token, and people have to sign in again whenever the access token expires.
+5. Copy the provider's client ID and client secret into the app options.
 
 Other providers work the same way: create a confidential OIDC client with that redirect URI, and use its issuer URL.
 
@@ -183,8 +192,16 @@ Other providers work the same way: create a confidential OIDC client with that r
 they sign in. With `https://` the sign-in cookie is only sent over HTTPS. `allowed_groups` needs the provider to send
 a `groups` claim. Authentik includes group membership in its `profile` scope.
 
-The app signs people in with [oauth2-proxy][oauth2-proxy], which nginx asks about every request. People stay signed in
-for 7 days, and across app restarts.
+The app signs people in with [oauth2-proxy][oauth2-proxy], which nginx asks about every request. Every minute it renews
+the session with the provider's refresh token, so a disabled account or an ended session in the provider usually stops
+working within about a minute. A session lasts at most 7 days, and survives app restarts. To sign out, open
+`/oauth2/sign_out`.
+
+If the provider refuses the sign-in with an invalid scope error, it doesn't support `offline_access` (Google, for
+example). Set `scope` without it; people then sign in again when the provider's access token expires.
+
+The provider has to use a certificate that is trusted publicly, such as one from Let's Encrypt. Providers with a
+self-signed or private certificate aren't supported.
 
 ## Support
 
@@ -192,5 +209,6 @@ Report problems in the [issue tracker][issue] on GitHub.
 
 [gatus-config]: https://github.com/TwiN/gatus#configuration
 [gatus-conditions]: https://github.com/TwiN/gatus#conditions
+[gatus-external]: https://github.com/TwiN/gatus#external-endpoints
 [issue]: https://github.com/mreditor97/app-gatus/issues
 [oauth2-proxy]: https://oauth2-proxy.github.io/oauth2-proxy/

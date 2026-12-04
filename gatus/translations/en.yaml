@@ -90,7 +90,7 @@ configuration:
           followed by /oauth2/callback
       scope:
         name: OIDC scopes
-        description: Scopes to ask for (default openid email profile)
+        description: Scopes to ask for (default openid email profile offline_access)
       allowed_email_domains:
         name: Allowed email domains
         description: >-

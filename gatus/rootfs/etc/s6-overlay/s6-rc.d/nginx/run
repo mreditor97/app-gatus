@@ -20,6 +20,7 @@ declare -r WEB_DIR="/var/run/nginx/gatus"
 declare -r SERVERS_DIR="/var/run/nginx/servers"
 declare -r HTPASSWD="/var/run/nginx/htpasswd"
 declare auth_problem
+declare password_hash
 declare ingress_entry
 declare ingress_port
 
@@ -33,9 +34,31 @@ rm -f "${HTPASSWD}"
 # The status page on its own port. Its login fails closed: with a problem in
 # the login options it answers 503, and never serves Gatus without the login
 # ------------------------------------------------------------------------------
-# Requests every login method lets through, as Gatus's own login does: the
-# badges and charts meant for embedding, and the health check
-declare -r PUBLIC_PATHS='^/(health|api/v1/endpoints/[^/]+/(health/badge\.(svg|shields)|uptimes/[^/]+/badge\.svg|response-times/[^/]+/(badge|chart)\.svg))$'
+# Requests every login method lets through, as Gatus's own login does, and
+# only for reading: the health check, the badges and charts made for
+# embedding, and Prometheus metrics (when metrics is on in the Gatus files)
+declare -r PUBLIC_PATHS='^/(health|metrics|api/v1/endpoints/[^/]+/(health/badge\.(svg|shields)|uptimes/[^/]+/badge\.svg|response-times/[^/]+/(badge|chart)\.svg))$'
+# Results that external endpoints push. Gatus checks their own token, so no
+# login is asked for, and only POST is let through
+declare -r EXTERNAL_PATH='^/api/v1/endpoints/[^/]+/external$'
+
+# The locations every login method has: the public paths above
+public_locations() {
+    cat <<NGINX
+    location ~ ${PUBLIC_PATHS} {
+        limit_except GET {
+            deny all;
+        }
+$(direct_location)
+    }
+    location ~ ${EXTERNAL_PATH} {
+        limit_except POST {
+            deny all;
+        }
+$(direct_location)
+    }
+NGINX
+}
 
 direct_location() {
     cat <<NGINX
@@ -63,7 +86,9 @@ NGINX
 else
     case "$(gatus_app::auth.method)" in
         none)
-            bashio::log.warning "The status page on port ${DIRECT_PORT} has no login. Set one under auth if that port is mapped"
+            if bashio::var.has_value "$(bashio::app.port "${DIRECT_PORT}")"; then
+                bashio::log.warning "The status page on port ${DIRECT_PORT} is mapped to a host port and has no login. Set one under Status page login"
+            fi
             cat > "${SERVERS_DIR}/direct.conf" <<NGINX
 server {
     listen ${DIRECT_PORT} default_server;
@@ -76,20 +101,27 @@ NGINX
         basic)
             bashio::log.info "The status page on port ${DIRECT_PORT} asks for a username and password"
             # SHA-512 crypt, which nginx checks with the system crypt()
+            password_hash="$(bashio::config 'auth.password' | cryptpw -m sha512 -P 0)"
+            # SHA-512 crypt hashes start with $6$
+            if [[ "${password_hash}" != \$6\$* ]]; then
+                bashio::exit.nok "Could not hash the status page password"
+            fi
             (
                 umask 077
                 printf '%s:%s\n' "$(bashio::config 'auth.username')" \
-                    "$(bashio::config 'auth.password' | cryptpw -m sha512 -P 0)" \
-                    > "${HTPASSWD}"
+                    "${password_hash}" > "${HTPASSWD}"
             )
+            if [[ "$(bashio::config 'auth.external_url' 'http://')" != https://* ]]; then
+                bashio::log.warning "Basic login sends the password with every request: only use it over HTTPS, through a reverse proxy"
+            fi
             chown nginx:nginx "${HTPASSWD}" 2>/dev/null || true
             cat > "${SERVERS_DIR}/direct.conf" <<NGINX
 server {
     listen ${DIRECT_PORT} default_server;
-    location ~ ${PUBLIC_PATHS} {
-$(direct_location)
-    }
+$(public_locations)
     location / {
+        # Slow down password guessing: 5 requests a second for each address
+        limit_req zone=login burst=50 nodelay;
         auth_basic "Gatus";
         auth_basic_user_file ${HTPASSWD};
 $(direct_location)
@@ -103,34 +135,61 @@ NGINX
 server {
     listen ${DIRECT_PORT} default_server;
 
-    # oauth2-proxy: the sign-in, the callback from the identity provider, and
-    # the check of every other request (auth_request)
+    # oauth2-proxy: the sign-in, the callback from the identity provider and
+    # sign-out. Headers a client could forge are cleared: oauth2-proxy trusts
+    # what nginx sends
     location /oauth2/ {
         proxy_pass ${OAUTH2_PROXY_URL};
         proxy_set_header Host \$host;
         proxy_set_header X-Real-IP \$remote_addr;
         proxy_set_header X-Forwarded-Proto \$forwarded_proto;
-        proxy_set_header X-Auth-Request-Redirect \$request_uri;
+        proxy_set_header X-Forwarded-Host "";
+        proxy_set_header X-Forwarded-Uri "";
+        proxy_set_header X-Auth-Request-Redirect "";
     }
+    # Asked about every other request (auth_request)
     location = /oauth2/auth {
         internal;
         proxy_pass ${OAUTH2_PROXY_URL};
         proxy_set_header Host \$host;
         proxy_set_header X-Real-IP \$remote_addr;
         proxy_set_header X-Forwarded-Proto \$forwarded_proto;
+        proxy_set_header X-Forwarded-Host "";
+        proxy_set_header X-Forwarded-Uri "";
         proxy_pass_request_body off;
         proxy_set_header Content-Length "";
     }
+    # Not signed in: start the sign-in, and come back to the page asked for
+    # afterwards. oauth2-proxy only goes back to a path on this site
     location @sign_in {
-        return 302 /oauth2/start?rd=\$request_uri;
+        rewrite ^ /oauth2/start break;
+        proxy_pass ${OAUTH2_PROXY_URL};
+        proxy_set_header Host \$host;
+        proxy_set_header X-Real-IP \$remote_addr;
+        proxy_set_header X-Forwarded-Proto \$forwarded_proto;
+        proxy_set_header X-Forwarded-Host "";
+        proxy_set_header X-Forwarded-Uri "";
+        proxy_set_header X-Auth-Request-Redirect \$request_uri;
     }
 
-    location ~ ${PUBLIC_PATHS} {
-$(direct_location)
-    }
+$(public_locations)
     location / {
         auth_request /oauth2/auth;
         error_page 401 = @sign_in;
+        # Pass on the refreshed session cookie. oauth2-proxy splits a cookie
+        # over 4 KB in two, and nginx only copies the first part, so the
+        # second is put together here (as in oauth2-proxy's nginx guide)
+        auth_request_set \$auth_cookie \$upstream_http_set_cookie;
+        add_header Set-Cookie \$auth_cookie;
+        auth_request_set \$auth_cookie_upstream_1 \$upstream_cookie__gatus_oauth2_1;
+        if (\$auth_cookie ~* "(; .*)") {
+            set \$auth_cookie_0 \$auth_cookie;
+            set \$auth_cookie_1 "_gatus_oauth2_1=\$auth_cookie_upstream_1\$1";
+        }
+        if (\$auth_cookie_upstream_1) {
+            add_header Set-Cookie \$auth_cookie_0;
+            add_header Set-Cookie \$auth_cookie_1;
+        }
 $(direct_location)
     }
 }
