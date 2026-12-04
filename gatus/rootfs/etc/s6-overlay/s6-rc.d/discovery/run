@@ -1,0 +1,36 @@
+#!/command/with-contenv bashio
+# shellcheck shell=bash
+# ==============================================================================
+# Home Assistant App: Gatus
+# Tells Home Assistant about Gatus, so its Gatus integration shows up as
+# discovered. Only with the homeassistant_alerts option
+# ==============================================================================
+# Served by nginx to Home Assistant only
+declare -r HOMEASSISTANT_PORT=8090
+declare config
+declare hostname
+
+if ! bashio::config.true 'homeassistant_alerts'; then
+    exit 0
+fi
+
+# Wait for nginx to serve it
+if ! bashio::net.wait_for "${HOMEASSISTANT_PORT}" 127.0.0.1 300; then
+    bashio::log.warning "Gatus isn't served on port ${HOMEASSISTANT_PORT}, so Home Assistant isn't told about it"
+    exit 0
+fi
+
+hostname="$(bashio::app.hostname)"
+config=$(
+    bashio::var.json \
+        host "${hostname}" \
+        port "^${HOMEASSISTANT_PORT}" \
+        url "http://${hostname}:${HOMEASSISTANT_PORT}"
+)
+
+# A failure doesn't stop the app: the integration can still be added by hand
+if bashio::discovery "gatus" "${config}" > /dev/null; then
+    bashio::log.info "Told Home Assistant about Gatus. To add the Gatus integration, use http://${hostname}:${HOMEASSISTANT_PORT} as its URL"
+else
+    bashio::log.warning "Couldn't tell Home Assistant about Gatus. The Gatus integration can still be added with http://${hostname}:${HOMEASSISTANT_PORT} as its URL"
+fi

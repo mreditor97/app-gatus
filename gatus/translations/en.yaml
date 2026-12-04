@@ -32,10 +32,11 @@ configuration:
           Fire a gatus_alert event in Home Assistant when the endpoint goes
           down or comes back, for use in automations
   homeassistant_alerts:
-    name: Home Assistant alerts
+    name: Home Assistant alerts and integration
     description: >-
       Let endpoints send gatus_alert events to Home Assistant, with no token to
-      set up. Turn off to set alerting.homeassistant in your own Gatus files
+      set up, and let Home Assistant discover Gatus for its Gatus integration.
+      Turn off to set alerting.homeassistant in your own Gatus files
   ui:
     name: Dashboard
     description: Texts on the Gatus dashboard

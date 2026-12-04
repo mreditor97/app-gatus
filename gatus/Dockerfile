@@ -33,6 +33,7 @@ RUN \
         /etc/s6-overlay/s6-rc.d/gatus/finish \
         /etc/s6-overlay/s6-rc.d/nginx/run \
         /etc/s6-overlay/s6-rc.d/nginx/finish \
+        /etc/s6-overlay/s6-rc.d/discovery/run \
         /usr/bin/gatus-ingress-patch
 
 # Build arguments

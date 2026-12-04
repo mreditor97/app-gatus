@@ -10,6 +10,8 @@ arch:
   - amd64
 init: false
 homeassistant_api: true
+discovery:
+  - gatus
 auth_api: true
 ingress: true
 panel_icon: mdi:heart-pulse
