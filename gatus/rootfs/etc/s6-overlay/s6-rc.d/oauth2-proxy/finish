@@ -1,0 +1,17 @@
+#!/command/with-contenv bashio
+# shellcheck shell=bash
+# ==============================================================================
+# Home Assistant App: Gatus
+# Log when oauth2-proxy stops. s6 starts it again. The container is left up:
+# without oauth2-proxy nginx refuses every request to the status page port,
+# and Gatus keeps monitoring
+# ==============================================================================
+
+declare APP_EXIT_CODE=${1}
+
+if [[ "${APP_EXIT_CODE}" -ne 0 ]] && [[ "${APP_EXIT_CODE}" -ne 256 ]]; then
+    bashio::log.warning "oauth2-proxy stopped with exit code ${APP_EXIT_CODE}, starting it again"
+    exit 0
+fi
+
+bashio::log.info "oauth2-proxy exiting"

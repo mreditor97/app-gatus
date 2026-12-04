@@ -38,7 +38,10 @@ jq '
     . as $options
     | {
         "skip-invalid-config-update": true,
-        storage: {type: "sqlite", path: "/data/gatus.db"}
+        storage: {type: "sqlite", path: "/data/gatus.db"},
+        # Only nginx reaches Gatus: through the sidebar panel, or the status
+        # page port with its login
+        web: {address: "127.0.0.1", port: 8081}
     }
     + (if $options.homeassistant_alerts then {
         alerting: {homeassistant: {
@@ -63,6 +66,13 @@ jq '
         else {} end)]
     } end)
 ' /data/options.json > "${OPTIONS_CONFIG}"
+
+# Gatus's own login would ask for a second login in the sidebar panel. The
+# app's Status page login replaces it
+if [[ -n "$(find "${CONFIG_DIR}" -type f \( -name '*.yaml' -o -name '*.yml' \) \
+    ! -path "${OPTIONS_CONFIG}" -exec grep -l '^security:' {} + 2>/dev/null || true)" ]]; then
+    bashio::log.warning "Your Gatus files set security, which makes the sidebar panel ask for a login too. Remove it and use the app's Status page login instead"
+fi
 
 export GATUS_CONFIG_PATH="${CONFIG_DIR}"
 GATUS_LOG_LEVEL="$(bashio::config 'log_level')"
