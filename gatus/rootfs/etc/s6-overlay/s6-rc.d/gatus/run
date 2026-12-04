@@ -67,11 +67,11 @@ jq '
     } end)
 ' /data/options.json > "${OPTIONS_CONFIG}"
 
-# Gatus's own login would ask for a second login in the sidebar panel. The
-# app's Status page login replaces it
+# Gatus's own login applies to the sidebar panel too. Its OIDC sign-in can't
+# work there, as it leaves the Home Assistant page
 if [[ -n "$(find "${CONFIG_DIR}" -type f \( -name '*.yaml' -o -name '*.yml' \) \
-    ! -path "${OPTIONS_CONFIG}" -exec grep -l '^security:' {} + 2>/dev/null || true)" ]]; then
-    bashio::log.warning "Your Gatus files set security, which makes the sidebar panel ask for a login too. Remove it and use the app's Status page login instead"
+    ! -path "${OPTIONS_CONFIG}" -exec grep -l '^ *oidc:' {} + 2>/dev/null || true)" ]]; then
+    bashio::log.warning "Your Gatus files set security.oidc: the sidebar panel can't sign in with it. Use it on the status page's own port"
 fi
 
 export GATUS_CONFIG_PATH="${CONFIG_DIR}"

@@ -10,6 +10,7 @@ arch:
   - amd64
 init: false
 homeassistant_api: true
+auth_api: true
 ingress: true
 panel_icon: mdi:heart-pulse
 panel_title: Gatus
@@ -18,12 +19,15 @@ map:
   - ssl:ro
 ports:
   8080/tcp: null
+ports_description:
+  8080/tcp: Status page (not needed for the sidebar panel)
 options:
   endpoints: []
   homeassistant_alerts: true
   ui: {}
-  auth:
-    method: none
+  ssl: false
+  certfile: fullchain.pem
+  keyfile: privkey.pem
   log_level: INFO
 schema:
   endpoints:
@@ -39,15 +43,8 @@ schema:
     header: str?
     dashboard_heading: str?
     dashboard_subheading: str?
-  auth:
-    method: list(none|basic|oidc)
-    username: match(^[^:]+$)?
-    password: password?
-    issuer_url: url?
-    client_id: str?
-    client_secret: password?
-    external_url: match(^https?://[^/?#]+/?$)?
-    scope: str?
-    allowed_email_domains: str?
-    allowed_groups: str?
+  ssl: bool
+  certfile: str
+  keyfile: str
+  leave_front_door_open: bool?
   log_level: list(DEBUG|INFO|WARN|ERROR|FATAL)

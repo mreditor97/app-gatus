@@ -52,55 +52,22 @@ configuration:
       dashboard_subheading:
         name: Subheading
         description: Text under the heading
-  auth:
-    name: Status page login
+  ssl:
+    name: HTTPS
     description: >-
-      Login for the status page on its own port. The sidebar panel always uses
-      your Home Assistant login. Badges and charts stay public, as with
-      Gatus's own login
-    fields:
-      method:
-        name: Login method
-        description: >-
-          none (no login), basic (username and password) or oidc (sign in with
-          an OpenID Connect provider such as Authentik, Authelia, Keycloak,
-          Pocket ID or Google)
-      username:
-        name: Username
-        description: For basic login
-      password:
-        name: Password
-        description: For basic login
-      issuer_url:
-        name: OIDC issuer URL
-        description: >-
-          The provider's issuer, for Authentik
-          https://authentik.example.com/application/o/<application slug>/
-      client_id:
-        name: OIDC client ID
-        description: Client ID of the provider's application for Gatus
-      client_secret:
-        name: OIDC client secret
-        description: Client secret of the provider's application for Gatus
-      external_url:
-        name: Status page URL
-        description: >-
-          The address people open the status page at, such as
-          https://status.example.com. Set the provider's redirect URI to this
-          followed by /oauth2/callback
-      scope:
-        name: OIDC scopes
-        description: Scopes to ask for (default openid email profile offline_access)
-      allowed_email_domains:
-        name: Allowed email domains
-        description: >-
-          Only let in accounts with these email domains, separated by commas.
-          Empty lets in every account the provider signs in
-      allowed_groups:
-        name: Allowed groups
-        description: >-
-          Only let in members of these groups, separated by commas. Needs the
-          provider to send a groups claim
+      Serve the status page on its own port over HTTPS, with a certificate
+      from the Home Assistant ssl folder
+  certfile:
+    name: Certificate file
+    description: The certificate, in the ssl folder (for example fullchain.pem)
+  keyfile:
+    name: Private key file
+    description: The certificate's private key, in the ssl folder (for example privkey.pem)
+  leave_front_door_open:
+    name: Leave the front door open
+    description: >-
+      Open the status page on its own port without a Home Assistant login. For
+      a public status page, or with Gatus's own login set in your Gatus files
   log_level:
     name: Log level
     description: >-
@@ -108,5 +75,5 @@ configuration:
       errors that stop Gatus
 network:
   8080/tcp: >-
-    The status page, with the login set under Status page login, for opening
-    it outside Home Assistant. Not needed for the sidebar panel
+    The status page, behind a Home Assistant login, for opening it outside
+    Home Assistant. Not needed for the sidebar panel
