@@ -12,6 +12,12 @@ declare -r GATUS_URL="http://127.0.0.1:${GATUS_PORT}"
 # The status page on its own port, mapped to a host port in the app's network
 # settings
 declare -r DIRECT_PORT=8080
+# Gatus for Home Assistant's Gatus integration, on the Supervisor's internal
+# network only. Also set in the discovery service
+declare -r HOMEASSISTANT_PORT=8090
+# Home Assistant Core runs on the host network, so it reaches apps from the
+# internal network's gateway
+declare -r HOMEASSISTANT_IP="172.30.32.1"
 declare -r WEB_DIR="/var/run/nginx/gatus"
 declare -r SERVERS_DIR="/var/run/nginx/servers"
 declare ingress_entry
@@ -21,7 +27,7 @@ ingress_entry="$(bashio::app.ingress_entry)"
 ingress_port="$(bashio::app.ingress_port)"
 
 mkdir -p "${SERVERS_DIR}"
-rm -f "${SERVERS_DIR}/direct.conf"
+rm -f "${SERVERS_DIR}/direct.conf" "${SERVERS_DIR}/homeassistant.conf"
 
 # ------------------------------------------------------------------------------
 # The status page on its own port, only when it is mapped to a host port. It
@@ -112,6 +118,23 @@ $(direct_location)
 NGINX
     # Only nginx reads it: it holds the Supervisor token
     chmod 600 "${SERVERS_DIR}/direct.conf"
+fi
+
+# ------------------------------------------------------------------------------
+# Home Assistant's Gatus integration, with the homeassistant_alerts option. Only
+# Home Assistant can connect, so no login is asked for
+# ------------------------------------------------------------------------------
+if bashio::config.true 'homeassistant_alerts'; then
+    cat > "${SERVERS_DIR}/homeassistant.conf" <<NGINX
+server {
+    listen ${HOMEASSISTANT_PORT} default_server;
+    location / {
+        allow ${HOMEASSISTANT_IP};
+        deny all;
+$(direct_location)
+    }
+}
+NGINX
 fi
 
 # Show why the sidebar panel can't work, rather than stop the app: Gatus keeps

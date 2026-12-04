@@ -64,6 +64,19 @@ actions:
 
 In the Gatus files, add `alerts: [{type: homeassistant, send-on-resolved: true}]` to an endpoint for the same.
 
+### Gatus integration
+
+Home Assistant has its own [Gatus integration][ha-gatus], which adds a sensor for each endpoint. With
+`homeassistant_alerts` on, the app tells Home Assistant about Gatus, so the integration shows up under
+**Settings** → **Devices & services** as discovered. Add it, and enter the URL from the app log, which looks like
+`http://5519ca89-gatus:8090` (the first part depends on the app repository).
+
+Home Assistant doesn't fill the URL in by itself yet, as its Gatus integration doesn't read it from the app.
+
+Gatus is served on port 8090 to Home Assistant only, with no login, over the Supervisor's internal network. Apps that
+use the host network, and the host itself, reach the app from the same address as Home Assistant, so they can open it
+too. It isn't mapped to a host port.
+
 ### Gatus files
 
 The Gatus files are in the app's configuration folder. Reach it with the Samba share, Studio Code Server or File editor
@@ -178,5 +191,6 @@ Report problems in the [issue tracker][issue] on GitHub.
 [gatus-config]: https://github.com/TwiN/gatus#configuration
 [gatus-conditions]: https://github.com/TwiN/gatus#conditions
 [gatus-external]: https://github.com/TwiN/gatus#external-endpoints
+[ha-gatus]: https://www.home-assistant.io/integrations/gatus/
 [issue]: https://github.com/mreditor97/app-gatus/issues
 [gatus-security]: https://github.com/TwiN/gatus#security
