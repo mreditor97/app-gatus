@@ -3,24 +3,17 @@
 # ==============================================================================
 # Home Assistant App: Gatus
 # Runs nginx, which serves Gatus to Home Assistant Ingress, and on its own port
-# with the login set in the app options
+# behind a Home Assistant login, as the AdGuard Home app does
 # ==============================================================================
-# shellcheck source=/dev/null # /usr/lib/gatus-app/auth.sh, checked on its own
-source /usr/lib/gatus-app/auth.sh
-
 # Where Gatus listens, set by the gatus service in app-options.yaml. Only nginx
-# can reach it, so every request goes through the panel or the login below
+# can reach it, so every request goes through the panel or the port below
 declare -r GATUS_PORT=8081
 declare -r GATUS_URL="http://127.0.0.1:${GATUS_PORT}"
 # The status page on its own port, mapped to a host port in the app's network
 # settings
 declare -r DIRECT_PORT=8080
-declare -r OAUTH2_PROXY_URL="http://127.0.0.1:4180"
 declare -r WEB_DIR="/var/run/nginx/gatus"
 declare -r SERVERS_DIR="/var/run/nginx/servers"
-declare -r HTPASSWD="/var/run/nginx/htpasswd"
-declare auth_problem
-declare password_hash
 declare ingress_entry
 declare ingress_port
 
@@ -28,23 +21,77 @@ ingress_entry="$(bashio::app.ingress_entry)"
 ingress_port="$(bashio::app.ingress_port)"
 
 mkdir -p "${SERVERS_DIR}"
-rm -f "${HTPASSWD}"
+rm -f "${SERVERS_DIR}/direct.conf"
 
 # ------------------------------------------------------------------------------
-# The status page on its own port. Its login fails closed: with a problem in
-# the login options it answers 503, and never serves Gatus without the login
+# The status page on its own port, only when it is mapped to a host port. It
+# asks for a Home Assistant username and password, which the Supervisor checks
+# (auth_api), unless leave_front_door_open is set
 # ------------------------------------------------------------------------------
-# Requests every login method lets through, as Gatus's own login does, and
-# only for reading: the health check, the badges and charts made for
-# embedding, and Prometheus metrics (when metrics is on in the Gatus files)
+# Requests let through without the login, as Gatus's own login does, and only
+# for reading: the health check, the badges and charts made for embedding,
+# and Prometheus metrics (when metrics is on in the Gatus files)
 declare -r PUBLIC_PATHS='^/(health|metrics|api/v1/endpoints/[^/]+/(health/badge\.(svg|shields)|uptimes/[^/]+/badge\.svg|response-times/[^/]+/(badge|chart)\.svg))$'
 # Results that external endpoints push. Gatus checks their own token, so no
 # login is asked for, and only POST is let through
 declare -r EXTERNAL_PATH='^/api/v1/endpoints/[^/]+/external$'
+declare direct_host_port
+declare listen_ssl=""
+declare ssl_settings=""
+declare login_check=""
+declare login_location=""
 
-# The locations every login method has: the public paths above
-public_locations() {
+direct_location() {
     cat <<NGINX
+        proxy_pass ${GATUS_URL};
+        proxy_http_version 1.1;
+        proxy_set_header Host \$host;
+        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto \$forwarded_proto;
+NGINX
+}
+
+direct_host_port="$(bashio::app.port "${DIRECT_PORT}")"
+if bashio::var.has_value "${direct_host_port}"; then
+    # Stops the app with a clear message if the certificate files are missing
+    bashio::config.require.ssl
+    if bashio::config.true 'ssl'; then
+        listen_ssl=" ssl"
+        ssl_settings="
+    ssl_certificate /ssl/$(bashio::config 'certfile');
+    ssl_certificate_key /ssl/$(bashio::config 'keyfile');
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_session_timeout 10m;"
+    fi
+
+    if bashio::config.true 'leave_front_door_open'; then
+        bashio::log.warning "The status page on port ${direct_host_port} has no login (leave_front_door_open). Keep that port off the internet"
+    else
+        bashio::log.info "The status page on port ${direct_host_port} asks for a Home Assistant username and password"
+        if ! bashio::config.true 'ssl'; then
+            bashio::log.warning "The status page's login is sent without HTTPS. Turn on ssl, or reach the port through a reverse proxy with HTTPS"
+        fi
+        login_location="
+    # Checks the Home Assistant username and password with the Supervisor
+    location = /authentication {
+        internal;
+        proxy_pass http://supervisor/auth;
+        proxy_pass_request_body off;
+        proxy_set_header Content-Length \"\";
+        proxy_set_header X-Supervisor-Token \"${SUPERVISOR_TOKEN}\";
+    }"
+        login_check="
+        # Slow down password guessing: 5 requests a second for each address
+        limit_req zone=login burst=50 nodelay;
+        auth_request /authentication;"
+    fi
+
+    cat > "${SERVERS_DIR}/direct.conf" <<NGINX
+server {
+    listen ${DIRECT_PORT}${listen_ssl} default_server;
+${ssl_settings}
+${login_location}
+
     location ~ ${PUBLIC_PATHS} {
         limit_except GET {
             deny all;
@@ -57,145 +104,14 @@ $(direct_location)
         }
 $(direct_location)
     }
-NGINX
-}
-
-direct_location() {
-    cat <<NGINX
-        proxy_pass ${GATUS_URL};
-        proxy_http_version 1.1;
-        proxy_set_header Host \$host;
-        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto \$forwarded_proto;
-NGINX
-}
-
-auth_problem="$(gatus_app::auth.problem)"
-if [[ -n "${auth_problem}" ]]; then
-    bashio::log.error "Login for port ${DIRECT_PORT}: ${auth_problem}. The status page on that port answers 503 until it is fixed"
-    cat > "${SERVERS_DIR}/direct.conf" <<NGINX
-server {
-    listen ${DIRECT_PORT} default_server;
-    default_type text/plain;
     location / {
-        return 503 "The status page's login is set up wrong: see the Gatus app log.
-";
-    }
-}
-NGINX
-else
-    case "$(gatus_app::auth.method)" in
-        none)
-            if bashio::var.has_value "$(bashio::app.port "${DIRECT_PORT}")"; then
-                bashio::log.warning "The status page on port ${DIRECT_PORT} is mapped to a host port and has no login. Set one under Status page login"
-            fi
-            cat > "${SERVERS_DIR}/direct.conf" <<NGINX
-server {
-    listen ${DIRECT_PORT} default_server;
-    location / {
+${login_check}
 $(direct_location)
     }
 }
 NGINX
-            ;;
-        basic)
-            bashio::log.info "The status page on port ${DIRECT_PORT} asks for a username and password"
-            # SHA-512 crypt, which nginx checks with the system crypt()
-            password_hash="$(bashio::config 'auth.password' | cryptpw -m sha512 -P 0)"
-            # SHA-512 crypt hashes start with $6$
-            if [[ "${password_hash}" != \$6\$* ]]; then
-                bashio::exit.nok "Could not hash the status page password"
-            fi
-            (
-                umask 077
-                printf '%s:%s\n' "$(bashio::config 'auth.username')" \
-                    "${password_hash}" > "${HTPASSWD}"
-            )
-            if [[ "$(bashio::config 'auth.external_url' 'http://')" != https://* ]]; then
-                bashio::log.warning "Basic login sends the password with every request: only use it over HTTPS, through a reverse proxy"
-            fi
-            chown nginx:nginx "${HTPASSWD}" 2>/dev/null || true
-            cat > "${SERVERS_DIR}/direct.conf" <<NGINX
-server {
-    listen ${DIRECT_PORT} default_server;
-$(public_locations)
-    location / {
-        # Slow down password guessing: 5 requests a second for each address
-        limit_req zone=login burst=50 nodelay;
-        auth_basic "Gatus";
-        auth_basic_user_file ${HTPASSWD};
-$(direct_location)
-    }
-}
-NGINX
-            ;;
-        oidc)
-            bashio::log.info "The status page on port ${DIRECT_PORT} signs in with OIDC at $(bashio::config 'auth.issuer_url')"
-            cat > "${SERVERS_DIR}/direct.conf" <<NGINX
-server {
-    listen ${DIRECT_PORT} default_server;
-
-    # oauth2-proxy: the sign-in, the callback from the identity provider and
-    # sign-out. Headers a client could forge are cleared: oauth2-proxy trusts
-    # what nginx sends
-    location /oauth2/ {
-        proxy_pass ${OAUTH2_PROXY_URL};
-        proxy_set_header Host \$host;
-        proxy_set_header X-Real-IP \$remote_addr;
-        proxy_set_header X-Forwarded-Proto \$forwarded_proto;
-        proxy_set_header X-Forwarded-Host "";
-        proxy_set_header X-Forwarded-Uri "";
-        proxy_set_header X-Auth-Request-Redirect "";
-    }
-    # Asked about every other request (auth_request)
-    location = /oauth2/auth {
-        internal;
-        proxy_pass ${OAUTH2_PROXY_URL};
-        proxy_set_header Host \$host;
-        proxy_set_header X-Real-IP \$remote_addr;
-        proxy_set_header X-Forwarded-Proto \$forwarded_proto;
-        proxy_set_header X-Forwarded-Host "";
-        proxy_set_header X-Forwarded-Uri "";
-        proxy_pass_request_body off;
-        proxy_set_header Content-Length "";
-    }
-    # Not signed in: start the sign-in, and come back to the page asked for
-    # afterwards. oauth2-proxy only goes back to a path on this site
-    location @sign_in {
-        rewrite ^ /oauth2/start break;
-        proxy_pass ${OAUTH2_PROXY_URL};
-        proxy_set_header Host \$host;
-        proxy_set_header X-Real-IP \$remote_addr;
-        proxy_set_header X-Forwarded-Proto \$forwarded_proto;
-        proxy_set_header X-Forwarded-Host "";
-        proxy_set_header X-Forwarded-Uri "";
-        proxy_set_header X-Auth-Request-Redirect \$request_uri;
-    }
-
-$(public_locations)
-    location / {
-        auth_request /oauth2/auth;
-        error_page 401 = @sign_in;
-        # Pass on the refreshed session cookie. oauth2-proxy splits a cookie
-        # over 4 KB in two, and nginx only copies the first part, so the
-        # second is put together here (as in oauth2-proxy's nginx guide)
-        auth_request_set \$auth_cookie \$upstream_http_set_cookie;
-        add_header Set-Cookie \$auth_cookie;
-        auth_request_set \$auth_cookie_upstream_1 \$upstream_cookie__gatus_oauth2_1;
-        if (\$auth_cookie ~* "(; .*)") {
-            set \$auth_cookie_0 \$auth_cookie;
-            set \$auth_cookie_1 "_gatus_oauth2_1=\$auth_cookie_upstream_1\$1";
-        }
-        if (\$auth_cookie_upstream_1) {
-            add_header Set-Cookie \$auth_cookie_0;
-            add_header Set-Cookie \$auth_cookie_1;
-        }
-$(direct_location)
-    }
-}
-NGINX
-            ;;
-    esac
+    # Only nginx reads it: it holds the Supervisor token
+    chmod 600 "${SERVERS_DIR}/direct.conf"
 fi
 
 # Show why the sidebar panel can't work, rather than stop the app: Gatus keeps
