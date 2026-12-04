@@ -38,7 +38,10 @@ jq '
     . as $options
     | {
         "skip-invalid-config-update": true,
-        storage: {type: "sqlite", path: "/data/gatus.db"}
+        storage: {type: "sqlite", path: "/data/gatus.db"},
+        # Only nginx reaches Gatus: through the sidebar panel, or the status
+        # page port with its login
+        web: {address: "127.0.0.1", port: 8081}
     }
     + (if $options.homeassistant_alerts then {
         alerting: {homeassistant: {

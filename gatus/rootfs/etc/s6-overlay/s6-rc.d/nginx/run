@@ -2,13 +2,24 @@
 # shellcheck shell=bash
 # ==============================================================================
 # Home Assistant App: Gatus
-# Runs nginx, which serves Gatus to Home Assistant Ingress
+# Runs nginx, which serves Gatus to Home Assistant Ingress, and on its own port
+# with the login set in the app options
 # ==============================================================================
-# Where Gatus listens: its default port, web.port in its configuration
-declare -r GATUS_PORT=8080
+# shellcheck source=/dev/null # /usr/lib/gatus-app/auth.sh, checked on its own
+source /usr/lib/gatus-app/auth.sh
+
+# Where Gatus listens, set by the gatus service in app-options.yaml. Only nginx
+# can reach it, so every request goes through the panel or the login below
+declare -r GATUS_PORT=8081
 declare -r GATUS_URL="http://127.0.0.1:${GATUS_PORT}"
+# The status page on its own port, mapped to a host port in the app's network
+# settings
+declare -r DIRECT_PORT=8080
+declare -r OAUTH2_PROXY_URL="http://127.0.0.1:4180"
 declare -r WEB_DIR="/var/run/nginx/gatus"
 declare -r SERVERS_DIR="/var/run/nginx/servers"
+declare -r HTPASSWD="/var/run/nginx/htpasswd"
+declare auth_problem
 declare ingress_entry
 declare ingress_port
 
@@ -16,6 +27,117 @@ ingress_entry="$(bashio::app.ingress_entry)"
 ingress_port="$(bashio::app.ingress_port)"
 
 mkdir -p "${SERVERS_DIR}"
+rm -f "${HTPASSWD}"
+
+# ------------------------------------------------------------------------------
+# The status page on its own port. Its login fails closed: with a problem in
+# the login options it answers 503, and never serves Gatus without the login
+# ------------------------------------------------------------------------------
+# Requests every login method lets through, as Gatus's own login does: the
+# badges and charts meant for embedding, and the health check
+declare -r PUBLIC_PATHS='^/(health|api/v1/endpoints/[^/]+/(health/badge\.(svg|shields)|uptimes/[^/]+/badge\.svg|response-times/[^/]+/(badge|chart)\.svg))$'
+
+direct_location() {
+    cat <<NGINX
+        proxy_pass ${GATUS_URL};
+        proxy_http_version 1.1;
+        proxy_set_header Host \$host;
+        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto \$forwarded_proto;
+NGINX
+}
+
+auth_problem="$(gatus_app::auth.problem)"
+if [[ -n "${auth_problem}" ]]; then
+    bashio::log.error "Login for port ${DIRECT_PORT}: ${auth_problem}. The status page on that port answers 503 until it is fixed"
+    cat > "${SERVERS_DIR}/direct.conf" <<NGINX
+server {
+    listen ${DIRECT_PORT} default_server;
+    default_type text/plain;
+    location / {
+        return 503 "The status page's login is set up wrong: see the Gatus app log.
+";
+    }
+}
+NGINX
+else
+    case "$(gatus_app::auth.method)" in
+        none)
+            bashio::log.warning "The status page on port ${DIRECT_PORT} has no login. Set one under auth if that port is mapped"
+            cat > "${SERVERS_DIR}/direct.conf" <<NGINX
+server {
+    listen ${DIRECT_PORT} default_server;
+    location / {
+$(direct_location)
+    }
+}
+NGINX
+            ;;
+        basic)
+            bashio::log.info "The status page on port ${DIRECT_PORT} asks for a username and password"
+            # SHA-512 crypt, which nginx checks with the system crypt()
+            (
+                umask 077
+                printf '%s:%s\n' "$(bashio::config 'auth.username')" \
+                    "$(bashio::config 'auth.password' | cryptpw -m sha512 -P 0)" \
+                    > "${HTPASSWD}"
+            )
+            chown nginx:nginx "${HTPASSWD}" 2>/dev/null || true
+            cat > "${SERVERS_DIR}/direct.conf" <<NGINX
+server {
+    listen ${DIRECT_PORT} default_server;
+    location ~ ${PUBLIC_PATHS} {
+$(direct_location)
+    }
+    location / {
+        auth_basic "Gatus";
+        auth_basic_user_file ${HTPASSWD};
+$(direct_location)
+    }
+}
+NGINX
+            ;;
+        oidc)
+            bashio::log.info "The status page on port ${DIRECT_PORT} signs in with OIDC at $(bashio::config 'auth.issuer_url')"
+            cat > "${SERVERS_DIR}/direct.conf" <<NGINX
+server {
+    listen ${DIRECT_PORT} default_server;
+
+    # oauth2-proxy: the sign-in, the callback from the identity provider, and
+    # the check of every other request (auth_request)
+    location /oauth2/ {
+        proxy_pass ${OAUTH2_PROXY_URL};
+        proxy_set_header Host \$host;
+        proxy_set_header X-Real-IP \$remote_addr;
+        proxy_set_header X-Forwarded-Proto \$forwarded_proto;
+        proxy_set_header X-Auth-Request-Redirect \$request_uri;
+    }
+    location = /oauth2/auth {
+        internal;
+        proxy_pass ${OAUTH2_PROXY_URL};
+        proxy_set_header Host \$host;
+        proxy_set_header X-Real-IP \$remote_addr;
+        proxy_set_header X-Forwarded-Proto \$forwarded_proto;
+        proxy_pass_request_body off;
+        proxy_set_header Content-Length "";
+    }
+    location @sign_in {
+        return 302 /oauth2/start?rd=\$request_uri;
+    }
+
+    location ~ ${PUBLIC_PATHS} {
+$(direct_location)
+    }
+    location / {
+        auth_request /oauth2/auth;
+        error_page 401 = @sign_in;
+$(direct_location)
+    }
+}
+NGINX
+            ;;
+    esac
+fi
 
 # Show why the sidebar panel can't work, rather than stop the app: Gatus keeps
 # monitoring and alerting without it
@@ -42,7 +164,7 @@ bashio::net.wait_for "${GATUS_PORT}" 127.0.0.1 300
 if ! curl --silent --fail --max-time 10 --output /dev/null "${GATUS_URL}/health"; then
     # s6 starts this service again, to wait once more
     bashio::exit.nok \
-        "Gatus isn't answering on port ${GATUS_PORT}. Leave web.port, web.address and web.tls unset in its configuration, so the sidebar panel can reach it"
+        "Gatus isn't answering on port ${GATUS_PORT}. Leave web out of your Gatus files: the app sets it"
 fi
 
 # Gatus only works from /, so serve a copy of its web app rewritten for the

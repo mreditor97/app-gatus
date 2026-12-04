@@ -51,6 +51,20 @@
       "matchDatasources": ["docker"],
       "matchPackageNames": ["ghcr.io/twin/gatus"],
       "automerge": false
+    },
+    {
+      "description": "oauth2-proxy handles sign-in: patch updates (often security fixes) merge on their own, others are left for review",
+      "groupName": "oauth2-proxy",
+      "matchDatasources": ["docker"],
+      "matchPackageNames": ["quay.io/oauth2-proxy/oauth2-proxy"],
+      "automerge": false
+    },
+    {
+      "groupName": "oauth2-proxy",
+      "matchDatasources": ["docker"],
+      "matchPackageNames": ["quay.io/oauth2-proxy/oauth2-proxy"],
+      "matchUpdateTypes": ["patch"],
+      "automerge": true
     }
   ]
 }

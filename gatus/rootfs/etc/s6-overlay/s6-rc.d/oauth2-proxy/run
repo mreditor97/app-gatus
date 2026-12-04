@@ -1,0 +1,108 @@
+#!/command/with-contenv bashio
+# shellcheck shell=bash
+# ==============================================================================
+# Home Assistant App: Gatus
+# Runs oauth2-proxy, which signs people in with OIDC (for example Authentik)
+# for the status page on its own port. nginx asks it about every request
+# ==============================================================================
+# shellcheck source=/dev/null # /usr/lib/gatus-app/auth.sh, checked on its own
+source /usr/lib/gatus-app/auth.sh
+
+declare -r SECRETS_DIR="/var/run/oauth2-proxy"
+# Kept, so people stay signed in across restarts
+declare -r COOKIE_SECRET="/data/oauth2-proxy-cookie-secret"
+declare external_url
+declare issuer_url
+declare secret
+declare -a args=()
+
+# Only needed for OIDC. Stay up without doing anything, as s6 would otherwise
+# start the service again and again
+if [[ "$(gatus_app::auth.method)" != "oidc" ]] \
+    || [[ -n "$(gatus_app::auth.problem)" ]]; then
+    exec sleep infinity
+fi
+
+# 32 random characters, the length oauth2-proxy needs for AES-256. tr is
+# stopped by head once it has enough, so its exit status is ignored
+if [[ ! -s "${COOKIE_SECRET}" ]]; then
+    secret="$(LC_ALL=C tr -dc 'A-Za-z0-9' < /dev/urandom | head -c 32 || true)"
+    if [[ "${#secret}" -ne 32 ]]; then
+        bashio::exit.nok "Could not create the sign-in cookie secret"
+    fi
+    (
+        umask 077
+        printf '%s' "${secret}" > "${COOKIE_SECRET}"
+    )
+fi
+
+# The client secret in a file, rather than on the command line where any
+# process can read it
+mkdir -p "${SECRETS_DIR}"
+chmod 700 "${SECRETS_DIR}"
+(
+    umask 077
+    bashio::config 'auth.client_secret' | tr -d '\n' > "${SECRETS_DIR}/client-secret"
+)
+
+external_url="$(gatus_app::auth.external_url)"
+# Passed on exactly as set: it has to match the issuer in the provider's tokens,
+# which for Authentik ends with a slash
+issuer_url="$(bashio::config 'auth.issuer_url')"
+
+# oauth2-proxy stops at once if it can't read the identity provider's OIDC
+# discovery document. Wait for it here instead, so a provider that is down
+# doesn't restart the service every second
+until curl --silent --fail --max-time 10 --output /dev/null \
+    "${issuer_url%/}/.well-known/openid-configuration"; do
+    bashio::log.warning "Can't read ${issuer_url%/}/.well-known/openid-configuration, trying again in 30 seconds. Check auth.issuer_url"
+    sleep 30
+done
+
+args+=(
+    --http-address=127.0.0.1:4180
+    # Only nginx, on this host, talks to it, and passes on X-Forwarded-Proto
+    --reverse-proxy=true
+    --trusted-proxy-ip=127.0.0.1/32
+    --provider=oidc
+    --oidc-issuer-url="${issuer_url}"
+    --client-id="$(bashio::config 'auth.client_id')"
+    --client-secret-file="${SECRETS_DIR}/client-secret"
+    --code-challenge-method=S256
+    --redirect-url="${external_url}/oauth2/callback"
+    --cookie-secret-file="${COOKIE_SECRET}"
+    --cookie-name=_gatus_oauth2
+    --cookie-samesite=lax
+    --scope="$(bashio::config 'auth.scope' 'openid email profile')"
+    # nginx only asks whether a request may go through, Gatus is behind nginx
+    --upstream=static://202
+    --skip-provider-button=true
+)
+
+# Secure cookies only over HTTPS, or the browser drops them
+if [[ "${external_url}" == https://* ]]; then
+    args+=(--cookie-secure=true)
+else
+    bashio::log.warning "auth.external_url is HTTP: the sign-in cookie can be read on the network. Use HTTPS"
+    args+=(--cookie-secure=false)
+fi
+
+# Who may sign in: any account the identity provider accepts, unless limited
+# to some email domains or groups
+if bashio::config.has_value 'auth.allowed_email_domains'; then
+    while read -r domain; do
+        [[ -n "${domain}" ]] && args+=(--email-domain="${domain}")
+    done < <(bashio::config 'auth.allowed_email_domains' | tr ',' '\n' | sed 's/^ *//; s/ *$//')
+else
+    args+=(--email-domain='*')
+fi
+if bashio::config.has_value 'auth.allowed_groups'; then
+    while read -r group; do
+        [[ -n "${group}" ]] && args+=(--allowed-group="${group}")
+    done < <(bashio::config 'auth.allowed_groups' | tr ',' '\n' | sed 's/^ *//; s/ *$//')
+fi
+
+bashio::log.info "Starting oauth2-proxy for OIDC sign-in at ${issuer_url}..."
+
+# Run oauth2-proxy, exec so it receives the stop signal from s6
+exec /usr/bin/oauth2-proxy "${args[@]}"

@@ -23,6 +23,8 @@ options:
   endpoints: []
   homeassistant_alerts: true
   ui: {}
+  auth:
+    method: none
   log_level: INFO
 schema:
   endpoints:
@@ -38,4 +40,15 @@ schema:
     header: str?
     dashboard_heading: str?
     dashboard_subheading: str?
+  auth:
+    method: list(none|basic|oidc)
+    username: match(^[^:]+$)?
+    password: password?
+    issuer_url: url?
+    client_id: str?
+    client_secret: password?
+    external_url: match(^https?://[^/?#]+/?$)?
+    scope: str?
+    allowed_email_domains: str?
+    allowed_groups: str?
   log_level: list(DEBUG|INFO|WARN|ERROR|FATAL)
