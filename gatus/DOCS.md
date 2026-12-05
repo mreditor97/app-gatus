@@ -33,7 +33,7 @@ ui:
   header: Gatus # Text at the top of the dashboard (optional)
   dashboard_heading: Health Dashboard # (optional)
   dashboard_subheading: Monitor the health of your endpoints # (optional)
-ssl: true # HTTPS for the status page on its own port (see below)
+ssl: false # HTTPS for the status page on its own port (see below)
 certfile: fullchain.pem
 keyfile: privkey.pem
 leave_front_door_open: false # Open the status page's own port without a login (optional)
@@ -120,7 +120,7 @@ configuration:
 - `skip-invalid-config-update`: the app turns it on, so an invalid edit doesn't stop Gatus.
 - `alerting.homeassistant`, while `homeassistant_alerts` is on.
 - Any `ui` setting you set on the Configuration tab.
-- `web`: the app has Gatus listen on `127.0.0.1:8081`, where only the sidebar panel and the status page port reach it.
+- `web`: the app has Gatus listen on `127.0.0.1:28347`, where only the sidebar panel and the status page port reach it.
 
 The Home Assistant `/ssl` folder is mounted read-only at `/ssl`, for the status page's HTTPS or an endpoint's client
 certificate.
@@ -142,15 +142,13 @@ If the panel shows that it couldn't start, the app log says why. Gatus keeps mon
 
 ## Status page on its own port
 
-To open the status page outside Home Assistant, for example on a wall display, set a host port for `28347/tcp` under
-**Network** on the app's **Configuration** tab. The port is deliberately unusual, so it doesn't clash with other apps;
-using the same number as the host port is simplest. It works like the AdGuard Home app's web interface:
+To open the status page outside Home Assistant, for example on a wall display, set a host port for `80/tcp` under
+**Network** on the app's **Configuration** tab. It works like the AdGuard Home app's web interface:
 
 - It asks for the username and password of a Home Assistant user. Home Assistant checks them, so there is no separate
   password to set.
-- `ssl` is on by default, as in the AdGuard Home app. With `ssl: true` it uses HTTPS, with `certfile` and `keyfile`
-  from the Home Assistant `/ssl` folder (for example from the Let's Encrypt or DuckDNS app), and the app won't start
-  with the port set until those files exist. It is then at `https://<home assistant>:<port>`, otherwise at
+- With `ssl: true` it uses HTTPS, with `certfile` and `keyfile` from the Home Assistant `/ssl` folder (for example from
+  the Let's Encrypt or DuckDNS app). The app won't start with the port set until those files exist. It is then at `https://<home assistant>:<port>`, otherwise at
   `http://<home assistant>:<port>`. Without HTTPS, the password is sent readable by anyone on the network, so turn it on
   or put a reverse proxy with HTTPS in front.
 - `leave_front_door_open: true` drops the login, for a public status page or with [Gatus's own
