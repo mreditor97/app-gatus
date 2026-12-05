@@ -7,7 +7,7 @@
 # The app sets these itself, so leave them out of your files:
 # - storage (results are kept in the app's data folder)
 # - skip-invalid-config-update (an invalid edit is logged, not fatal)
-# - web (the sidebar panel reaches Gatus on its default port, 8080)
+# - web (Gatus listens on 127.0.0.1:8081, where only the app's nginx reaches it)
 # - alerting.homeassistant, while Home Assistant alerts are turned on
 # - ui settings that are set in the app's Configuration tab
 # The endpoints from the Configuration tab are added to the ones here.

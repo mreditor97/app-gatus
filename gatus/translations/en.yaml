@@ -75,6 +75,6 @@ configuration:
       How much Gatus writes to the app log. DEBUG shows the most, FATAL only
       errors that stop Gatus
 network:
-  8080/tcp: >-
+  28347/tcp: >-
     The status page, behind a Home Assistant login, for opening it outside
     Home Assistant. Not needed for the sidebar panel
