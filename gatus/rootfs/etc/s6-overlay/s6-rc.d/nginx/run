@@ -7,11 +7,11 @@
 # ==============================================================================
 # Where Gatus listens, set by the gatus service in app-options.yaml. Only nginx
 # can reach it, so every request goes through the panel or the port below
-declare -r GATUS_PORT=8081
+declare -r GATUS_PORT=28347
 declare -r GATUS_URL="http://127.0.0.1:${GATUS_PORT}"
 # The status page on its own port, mapped to a host port in the app's network
 # settings
-declare -r DIRECT_PORT=8080
+declare -r DIRECT_PORT=80
 # Gatus for Home Assistant's Gatus integration, on the Supervisor's internal
 # network only. Also set in the discovery service
 declare -r HOMEASSISTANT_PORT=8090

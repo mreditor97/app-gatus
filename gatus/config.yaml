@@ -20,9 +20,9 @@ map:
   - app_config:rw
   - ssl:ro
 ports:
-  8080/tcp: null
+  80/tcp: null
 ports_description:
-  8080/tcp: Status page (not needed for the sidebar panel)
+  80/tcp: Status page (not needed for the sidebar panel)
 options:
   endpoints: []
   homeassistant_alerts: true
