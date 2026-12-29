@@ -10,7 +10,7 @@
 # original. The index page is rewritten by nginx itself.
 #
 # Usage: gatus-ingress-patch <Gatus URL> <Ingress path> <output folder>
-#   e.g. gatus-ingress-patch http://127.0.0.1:8080 /api/hassio_ingress/abc /tmp/web
+#   e.g. gatus-ingress-patch http://127.0.0.1:28347 /api/hassio_ingress/abc /tmp/web
 #
 # Fails if any rewrite finds nothing to change, so a Gatus update that changes
 # its web app is caught by CI rather than showing a blank Ingress panel.
