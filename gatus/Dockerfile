@@ -16,7 +16,7 @@ ARG BUILD_ARCH=aarch64
 # do by itself
 RUN \
     apk add --no-cache \
-        nginx=1.30.8-r1 \
+        nginx=1.30.9-r0 \
     \
     && rm -f /etc/nginx/http.d/default.conf
 
