@@ -7,18 +7,69 @@
 # The app config folder, app_configs/<repository>_gatus in the Samba share
 declare -r CONFIG_DIR="/config"
 declare -r EXAMPLE_CONFIG="/usr/share/gatus/config.yaml"
+declare -r USER_CONFIG="${CONFIG_DIR}/config.yaml"
 # Written from the app options on every start. JSON, which Gatus reads as YAML
 declare -r OPTIONS_CONFIG="${CONFIG_DIR}/app-options.yaml"
+declare address=""
+declare example
+declare port
+declare ssl
+
+# The first Gatus file of the user's, if there is any
+user_file() {
+    find "${CONFIG_DIR}" -type f \( -name '*.yaml' -o -name '*.yml' \) \
+        ! -path "${OPTIONS_CONFIG}" -print 2>/dev/null | head -n 1
+}
+
+# An example file without its comments and Home Assistant's address, to tell
+# whether anything else in it was changed
+without_address() {
+    sed -E -e '/^ *(#.*)?$/d' \
+        -e 's|^( *url: )https?://homeassistant:[0-9]+/|\1|' \
+        -e '/^    client:$/,/^      insecure: true$/d' "${1}"
+}
+
+# An example file with Home Assistant's address set to the Supervisor's. The
+# certificate isn't for the name homeassistant, so it isn't verified
+with_address() {
+    local client=""
+    if [[ "${address}" = https://* ]]; then
+        client='\n    client:\n      insecure: true'
+    fi
+    sed -E -e '/^    client:$/,/^      insecure: true$/d' \
+        -e "s|^( *url: )https?://homeassistant:[0-9]+(/.*)|\\1${address}\\2${client}|" "${1}"
+}
 
 bashio::log.info "Starting Gatus..."
 
+# Where Home Assistant answers, as the Supervisor knows it: the port and whether
+# it serves HTTPS itself. The name homeassistant is the Supervisor's own
+if port="$(bashio::core.port)" && ssl="$(bashio::core.ssl)" && [[ "${port}" =~ ^[0-9]+$ ]]; then
+    address="http://homeassistant:${port}"
+    if [[ "${ssl}" = "true" ]]; then
+        address="https://homeassistant:${port}"
+    fi
+else
+    bashio::log.warning "The Supervisor didn't give Home Assistant's address, so no monitor is added for it"
+fi
+
 # Gatus reads every *.yaml and *.yml file in the folder and merges them. Start
-# from the example on the first run, so Gatus has an endpoint to show
-# (-n: never overwrite a config.yaml, should find have failed to look)
-if [[ -z "$(find "${CONFIG_DIR}" -type f \( -name '*.yaml' -o -name '*.yml' \) \
-    ! -path "${OPTIONS_CONFIG}" -print 2>/dev/null | head -n 1)" ]]; then
-    bashio::log.info "No Gatus configuration found, creating ${CONFIG_DIR}/config.yaml"
-    cp -n "${EXAMPLE_CONFIG}" "${CONFIG_DIR}/config.yaml"
+# from the example on the first run (-n: never overwrite a config.yaml, should
+# find have failed to look). While nothing but the address was changed in it,
+# keep the address the Supervisor's
+if [[ -n "${address}" ]]; then
+    if [[ -z "$(user_file)" ]]; then
+        bashio::log.info "No Gatus configuration found, creating ${USER_CONFIG} to check ${address}"
+        with_address "${EXAMPLE_CONFIG}" > /tmp/example.yaml
+        cp -n /tmp/example.yaml "${USER_CONFIG}"
+    elif [[ -f "${USER_CONFIG}" ]] \
+        && [[ "$(without_address "${USER_CONFIG}")" = "$(without_address "${EXAMPLE_CONFIG}")" ]]; then
+        example="$(with_address "${USER_CONFIG}")"
+        if [[ "${example}" != "$(<"${USER_CONFIG}")" ]]; then
+            bashio::log.info "Home Assistant is at ${address}, updating the example in ${USER_CONFIG}"
+            printf '%s\n' "${example}" > "${USER_CONFIG}"
+        fi
+    fi
 fi
 
 # The settings from the app's Configuration tab, merged by Gatus with the
@@ -26,7 +77,7 @@ fi
 # option is written as $$. The Supervisor token stays a variable, so it is
 # never written to the config folder
 bashio::log.info "Writing the app options to ${OPTIONS_CONFIG}"
-jq '
+jq --arg user_file "$(user_file)" '
     def text: gsub("\\$"; "$$");
     def conditions:
         if (.conditions // "" | test("\\S")) then
@@ -53,7 +104,18 @@ jq '
         | with_entries(select(.value != null and .value != ""))
         | with_entries(.key |= gsub("_"; "-") | .value |= text)
         | if . == {} then {} else {ui: .} end)
-    + (if ($options.endpoints // []) == [] then {} else {
+    # Gatus does not start without an endpoint. With none anywhere, which is only
+    # when the Supervisor gave no address for the example, check the Supervisor
+    + (if ($options.endpoints // []) == [] then
+        if $user_file != "" then {} else {
+            endpoints: [{
+                name: "Supervisor",
+                group: "Home Assistant",
+                url: "tcp://supervisor:80",
+                conditions: ["[CONNECTED] == true"]
+            }]
+        } end
+    else {
         endpoints: [$options.endpoints[] | {
             name: (.name | text),
             url: (.url | text),
