@@ -1,4 +1,4 @@
-ARG BUILD_FROM=ghcr.io/home-assistant/aarch64-base:3.24
+ARG BUILD_FROM=ghcr.io/home-assistant/aarch64-base:3.25
 # The official Gatus image, for its binary. It is built FROM scratch, so the
 # binary is static and runs on the Alpine base below
 FROM ghcr.io/twin/gatus:v5.38.0 AS gatus
