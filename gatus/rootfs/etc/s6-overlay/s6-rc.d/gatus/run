@@ -7,6 +7,13 @@
 # The app config folder, app_configs/<repository>_gatus in the Samba share
 declare -r CONFIG_DIR="/config"
 declare -r EXAMPLE_CONFIG="/usr/share/gatus/config.yaml"
+# What the example checks, and the same when Home Assistant serves HTTPS itself.
+# Its certificate isn't for the name homeassistant, so it isn't verified
+declare -r EXAMPLE_HTTP="url: http://homeassistant:8123/manifest.json"
+declare -r EXAMPLE_HTTPS="url: https://homeassistant:8123/manifest.json
+    client:
+      insecure: true"
+declare example
 # Written from the app options on every start. JSON, which Gatus reads as YAML
 declare -r OPTIONS_CONFIG="${CONFIG_DIR}/app-options.yaml"
 
@@ -18,7 +25,14 @@ bashio::log.info "Starting Gatus..."
 if [[ -z "$(find "${CONFIG_DIR}" -type f \( -name '*.yaml' -o -name '*.yml' \) \
     ! -path "${OPTIONS_CONFIG}" -print 2>/dev/null | head -n 1)" ]]; then
     bashio::log.info "No Gatus configuration found, creating ${CONFIG_DIR}/config.yaml"
-    cp -n "${EXAMPLE_CONFIG}" "${CONFIG_DIR}/config.yaml"
+    example="$(<"${EXAMPLE_CONFIG}")"
+    if curl --silent --insecure --max-time 10 --output /dev/null \
+        "https://homeassistant:8123/manifest.json"; then
+        bashio::log.info "Home Assistant serves HTTPS, so the example checks it over HTTPS"
+        example="${example/"${EXAMPLE_HTTP}"/"${EXAMPLE_HTTPS}"}"
+    fi
+    printf '%s\n' "${example}" > /tmp/example.yaml
+    cp -n /tmp/example.yaml "${CONFIG_DIR}/config.yaml"
 fi
 
 # The settings from the app's Configuration tab, merged by Gatus with the
