@@ -3,10 +3,19 @@ name: Gatus
 
 # yamllint disable-line rule:truthy
 on:
+  # Only these files decide whether the rewrite still works
   pull_request:
+    paths:
+      - .github/workflows/gatus.yaml
+      - gatus/Dockerfile
+      - gatus/rootfs/usr/bin/gatus-ingress-patch
   push:
     branches:
       - master
+    paths:
+      - .github/workflows/gatus.yaml
+      - gatus/Dockerfile
+      - gatus/rootfs/usr/bin/gatus-ingress-patch
   workflow_dispatch:
 
 permissions:
