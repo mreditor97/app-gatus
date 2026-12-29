@@ -57,19 +57,21 @@ choice exactly as the dropdown shows it. Everything you choose has to be met for
 | `Ping`            | The device answers a ping                                                     |
 | `TCP port`        | The port accepts a connection. The address needs the port, as `nas.local:445` |
 | `TLS certificate` | The port accepts a TLS connection, on port 443 if the address has none        |
-| `SSH`             | An SSH server answers, on port 22 if the address has none                     |
+| `SSH`             | A server answers first, as SSH does, on port 22 if the address has none       |
 
 An address with its own type, such as `https://example.com` or `tcp://nas.local:445`, is used as it is, whatever `type`
-says. For another interval than the dropdown has, use the [Gatus files](#gatus-files).
+says. An address Gatus has no check for, such as `rtsp://`, is left out, and the app log says so. For another interval
+than the dropdown has, use the [Gatus files](#gatus-files).
 
 `status` is only for websites. `certificate` is only for `https` websites and TLS certificates. The app log says so when
-one is ignored. Without `status` and `conditions`, a website has to answer `200` and any other type has to connect.
+one is ignored. Without `status`, a website has to answer `200`. Any other type has to connect.
 
 `conditions` are [Gatus conditions][gatus-conditions] joined with `&&`, for what the dropdowns can't do. They are checked
-as well as the other choices. If they are the only choice, they replace the default, so `[STATUS] == 418` works.
+as well as the other choices. Only a condition on `[STATUS]` replaces the default of `200`, so `[STATUS] == 418` works.
 
-Gatus follows redirects, so `status` is about the page it ends on. A website with a certificate that isn't trusted, such
-as a self-signed one, counts as down. Check that one from the Gatus files, with `client: { insecure: true }`.
+Gatus follows redirects, so `status` is about the page it ends on. A site that shows a login page usually answers `200`.
+A certificate that isn't trusted, such as a self-signed one, counts as down for a website and for `TLS certificate`.
+Check that one from the Gatus files, with `client: { insecure: true }`.
 
 A `$` in an option is kept as it is.
 

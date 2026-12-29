@@ -12,14 +12,13 @@ configuration:
       type:
         name: Type
         description: >-
-          What kind of check to make. Not needed when the address starts with
-          its own type, such as https://. Other kinds, such as DNS, go in the
-          Gatus files
+          What kind of check to make. Ignored when the address starts with its
+          own, such as https://. Other kinds, such as DNS, go in the Gatus files
       url:
         name: Address
         description: >-
-          What to check, for example example.com, 192.168.1.10 or nas.local:445.
-          A TCP port needs the port at the end
+          What to check, for example example.com or 192.168.1.10. A TCP port
+          needs the port at the end, for example nas.local:445
       group:
         name: Group
         description: Group the endpoint is shown under on the dashboard
@@ -29,8 +28,8 @@ configuration:
       status:
         name: Expected answer
         description: >-
-          For websites, the answer that counts as up. 200 OK if this and More
-          conditions are left empty. Any other type has to connect
+          For websites, the answer that counts as up. 200 OK if left empty. Any
+          other type has to connect
       response_time:
         name: Answers within
         description: Counts as down when the answer takes longer

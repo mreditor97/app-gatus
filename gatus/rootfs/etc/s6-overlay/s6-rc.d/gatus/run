@@ -74,22 +74,26 @@ if [[ -n "${address}" ]]; then
 fi
 
 # What an endpoint from the Configuration tab checks. An address without a type
-# of its own, such as https://, gets the chosen one. Gatus does not start with an
-# address it does not know the type of, so without either it is a website
+# of its own, such as https://, gets the chosen one, or else is a website. Gatus
+# doesn't start with a type it doesn't know, so an endpoint with one is left out
 # shellcheck disable=SC2016 # These are jq's variables
 declare -r ENDPOINT_JQ='
     def address:
+        def host: sub("/.*$"; "");
         def port($port): if test(":[0-9]+$") then . else "\(.):\($port)" end;
         .type as $type
         | .url
-        | if test("^[A-Za-z][A-Za-z0-9+.-]*://") then .
+        | if test("^[A-Za-z][A-Za-z0-9+.-]*://") then
+            capture("^(?<type>[^:]+)(?<rest>.*)$") | (.type | ascii_downcase) + .rest
         elif $type == "Website (https)" then "https://" + .
-        elif $type == "Ping" then "icmp://" + .
-        elif $type == "TCP port" then "tcp://" + .
-        elif $type == "TLS certificate" then "tls://" + port(443)
-        elif $type == "SSH" then "ssh://" + port(22)
+        elif $type == "Ping" then "icmp://" + (host | sub("^(?<name>[^:]+):[0-9]+$"; "\(.name)"))
+        elif $type == "TCP port" then "tcp://" + host
+        elif $type == "TLS certificate" then "tls://" + (host | port(443))
+        elif $type == "SSH" then "ssh://" + (host | port(22))
         else "http://" + .
         end;
+    def is_known: address
+        | test("^(https?|tcp|udp|sctp|icmp|tls|starttls|grpcs?|wss?|ssh)://");
     def is_http: address | test("^https?://");
     def has_certificate: address | test("^(https|tls|starttls)://");
 '
@@ -99,7 +103,9 @@ while IFS= read -r line; do
     bashio::log.warning "${line}"
 done < <(jq -r "${ENDPOINT_JQ}"'
     (.endpoints // [])[]
-    | (select((.status // "") != "" and (is_http | not))
+    | (select(is_known | not)
+        | "\(.name): Gatus can\u0027t check \(address), so it is left out"),
+      (select((.status // "") != "" and (is_http | not))
         | "\(.name): the expected answer is only for websites, so it is ignored"),
       (select((.certificate // "") != "" and (has_certificate | not))
         | "\(.name): \(address) has no certificate to check, so that is ignored")
@@ -119,19 +125,20 @@ jq --arg user_file "$(user_file)" "${ENDPOINT_JQ}"'
     # Gatus shows the time it took in milliseconds, so compare it with those
     def milliseconds:
         if endswith("ms") then .[:-2] | tonumber else (.[:-1] | tonumber) * 1000 end;
-    # What the answer has to be. Typed conditions replace the default, so they
-    # can check for another status
+    # What the answer has to be. Typed conditions only replace the default when
+    # they check the same thing, or a service that is down could count as up
     def answer:
         if is_http and (.status // "") != "" then {
             "200 OK": ["[STATUS] == 200"],
             "Any success (200-299)": ["[STATUS] >= 200", "[STATUS] < 300"],
-            "Login needed (401 or 403)": ["[STATUS] == any(401, 403)"],
+            "Access denied (401 or 403)": ["[STATUS] == any(401, 403)"],
             "Not found (404)": ["[STATUS] == 404"],
             "No server error (below 500)": ["[STATUS] >= 100", "[STATUS] < 500"],
             "Any answer": ["[STATUS] >= 100"]
         }[.status]
-        elif typed != [] then []
-        elif is_http then ["[STATUS] == 200"]
+        elif is_http then
+            if typed | any(contains("[STATUS]")) then [] else ["[STATUS] == 200"] end
+        elif typed | any(contains("[CONNECTED]")) then []
         else ["[CONNECTED] == true"]
         end;
     def conditions:
@@ -142,7 +149,8 @@ jq --arg user_file "$(user_file)" "${ENDPOINT_JQ}"'
             ["[CERTIFICATE_EXPIRATION] > \((.certificate | split(" ")[0] | tonumber) * 24)h"]
         else [] end)
         + typed;
-    . as $options
+    .endpoints |= ((. // []) | map(select(is_known)))
+    | . as $options
     | {
         "skip-invalid-config-update": true,
         storage: {type: "sqlite", path: "/data/gatus.db"},
@@ -162,7 +170,7 @@ jq --arg user_file "$(user_file)" "${ENDPOINT_JQ}"'
         | if . == {} then {} else {ui: .} end)
     # Gatus does not start without an endpoint. With none anywhere, which is only
     # when the Supervisor gave no address for the example, check the Supervisor
-    + (if ($options.endpoints // []) == [] then
+    + (if $options.endpoints == [] then
         if $user_file != "" then {} else {
             endpoints: [{
                 name: "Supervisor",
