@@ -22,11 +22,18 @@ other alert services, maintenance windows and so on) goes in Gatus's own files. 
 ```yaml
 endpoints:
   - name: Router # Name shown on the dashboard
-    url: http://192.168.1.1 # https://..., http://... or tcp://host:port
+    type: Website (http) # What kind of check to make (optional, see below)
+    url: 192.168.1.1 # The address
     group: Network # Group shown on the dashboard (optional)
-    interval: 30s # How often to check, default 60s (optional)
-    conditions: "[STATUS] == 200 && [RESPONSE_TIME] < 500" # (optional, see below)
+    interval: 30s # How often to check, default 1m (optional)
+    status: 200 OK # The answer that counts as up (optional)
+    response_time: 500ms # Down when the answer takes longer (optional)
     alert: true # Fire a gatus_alert event in Home Assistant (optional)
+  - name: Example
+    type: Website (https)
+    url: example.com
+    certificate: 14 days # Down when the certificate expires sooner (optional)
+    conditions: "[BODY] == pat(*Example Domain*)" # More conditions (optional)
 homeassistant_alerts: true # Let endpoints alert Home Assistant
 ui:
   title: Gatus # Browser tab title (optional)
@@ -40,8 +47,31 @@ leave_front_door_open: false # Open the status page's own port without a login (
 log_level: INFO # DEBUG, INFO, WARN, ERROR or FATAL
 ```
 
-`conditions` are [Gatus conditions][gatus-conditions] joined with `&&`. Left empty, an `http(s)` URL has to answer
-`200` and any other URL has to connect.
+On the Configuration tab, `type`, `interval`, `status`, `response_time` and `certificate` are dropdowns. In YAML, write a
+choice exactly as the dropdown shows it. Everything you choose has to be met for the endpoint to count as up.
+
+| `type`            | Checks                                                                        |
+| ----------------- | ----------------------------------------------------------------------------- |
+| `Website (https)` | The website answers                                                           |
+| `Website (http)`  | The website answers. Used when `type` is empty and the address has none       |
+| `Ping`            | The device answers a ping                                                     |
+| `TCP port`        | The port accepts a connection. The address needs the port, as `nas.local:445` |
+| `TLS certificate` | The port accepts a TLS connection, on port 443 if the address has none        |
+| `SSH`             | A server answers first, as SSH does, on port 22 if the address has none       |
+
+An address with its own type, such as `https://example.com` or `tcp://nas.local:445`, is used as it is, whatever `type`
+says. An address Gatus has no check for, such as `rtsp://`, is left out, and the app log says so. For another interval
+than the dropdown has, use the [Gatus files](#gatus-files).
+
+`status` is only for websites. `certificate` is only for `https` websites and TLS certificates. The app log says so when
+one is ignored. Without `status`, a website has to answer `200`. Any other type has to connect.
+
+`conditions` are [Gatus conditions][gatus-conditions] joined with `&&`, for what the dropdowns can't do. They are checked
+as well as the other choices. Only a condition on `[STATUS]` replaces the default of `200`, so `[STATUS] == 418` works.
+
+Gatus follows redirects, so `status` is about the page it ends on. A site that shows a login page usually answers `200`.
+A certificate that isn't trusted, such as a self-signed one, counts as down for a website and for `TLS certificate`.
+Check that one from the Gatus files, with `client: { insecure: true }`.
 
 A `$` in an option is kept as it is.
 

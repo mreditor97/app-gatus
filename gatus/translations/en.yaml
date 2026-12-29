@@ -9,23 +9,40 @@ configuration:
       name:
         name: Name
         description: Name shown on the dashboard
-      url:
-        name: URL
+      type:
+        name: Type
         description: >-
-          What to check, for example https://example.com or tcp://nas.local:445.
-          Other kinds of check, such as DNS, go in the Gatus files
+          What kind of check to make. Ignored when the address starts with its
+          own, such as https://. Other kinds, such as DNS, go in the Gatus files
+      url:
+        name: Address
+        description: >-
+          What to check, for example example.com or 192.168.1.10. A TCP port
+          needs the port at the end, for example nas.local:445
       group:
         name: Group
         description: Group the endpoint is shown under on the dashboard
       interval:
         name: Interval
-        description: How often to check, for example 30s, 5m or 1h (default 1m)
-      conditions:
-        name: Conditions
+        description: How often to check. Every minute if left empty
+      status:
+        name: Expected answer
         description: >-
-          What makes the check pass, joined with &&, for example
-          [STATUS] == 200 && [RESPONSE_TIME] < 500. Left empty, an http(s) URL
-          must answer 200 and any other must connect
+          For websites, the answer that counts as up. 200 OK if left empty. Any
+          other type has to connect
+      response_time:
+        name: Answers within
+        description: Counts as down when the answer takes longer
+      certificate:
+        name: Certificate valid for at least
+        description: >-
+          For https websites and TLS certificates, counts as down when the
+          certificate expires sooner
+      conditions:
+        name: More conditions
+        description: >-
+          Gatus conditions that must be met too, joined with &&, for example
+          [BODY].status == ok. Leave empty if the choices above are enough
       alert:
         name: Alert Home Assistant
         description: >-
