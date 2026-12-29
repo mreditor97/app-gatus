@@ -35,9 +35,13 @@ options:
 schema:
   endpoints:
     - name: match(^.*\S.*$)
+      type: list(Website (https)|Website (http)|Ping|TCP port|TLS certificate|SSH)?
       url: match(^\S+$)
       group: str?
-      interval: match(^[0-9]+(ms|s|m|h)$)?
+      interval: list(10s|15s|30s|1m|2m|5m|10m|15m|30m|1h|6h|12h|24h)?
+      status: list(200 OK|Any success (200-299)|Login needed (401 or 403)|Not found (404)|No server error (below 500)|Any answer)?
+      response_time: list(100ms|250ms|500ms|1s|2s|3s|5s)?
+      certificate: list(3 days|7 days|14 days|21 days|30 days|60 days)?
       conditions: str?
       alert: bool?
   homeassistant_alerts: bool

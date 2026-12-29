@@ -12,6 +12,7 @@ declare -r USER_CONFIG="${CONFIG_DIR}/config.yaml"
 declare -r OPTIONS_CONFIG="${CONFIG_DIR}/app-options.yaml"
 declare address=""
 declare example
+declare line
 declare port
 declare ssl
 
@@ -72,20 +73,75 @@ if [[ -n "${address}" ]]; then
     fi
 fi
 
+# What an endpoint from the Configuration tab checks. An address without a type
+# of its own, such as https://, gets the chosen one. Gatus does not start with an
+# address it does not know the type of, so without either it is a website
+# shellcheck disable=SC2016 # These are jq's variables
+declare -r ENDPOINT_JQ='
+    def address:
+        def port($port): if test(":[0-9]+$") then . else "\(.):\($port)" end;
+        .type as $type
+        | .url
+        | if test("^[A-Za-z][A-Za-z0-9+.-]*://") then .
+        elif $type == "Website (https)" then "https://" + .
+        elif $type == "Ping" then "icmp://" + .
+        elif $type == "TCP port" then "tcp://" + .
+        elif $type == "TLS certificate" then "tls://" + port(443)
+        elif $type == "SSH" then "ssh://" + port(22)
+        else "http://" + .
+        end;
+    def is_http: address | test("^https?://");
+    def has_certificate: address | test("^(https|tls|starttls)://");
+'
+
+# Choices that say nothing about this type of check would always count as down
+while IFS= read -r line; do
+    bashio::log.warning "${line}"
+done < <(jq -r "${ENDPOINT_JQ}"'
+    (.endpoints // [])[]
+    | (select((.status // "") != "" and (is_http | not))
+        | "\(.name): the expected answer is only for websites, so it is ignored"),
+      (select((.certificate // "") != "" and (has_certificate | not))
+        | "\(.name): \(address) has no certificate to check, so that is ignored")
+' /data/options.json)
+
 # The settings from the app's Configuration tab, merged by Gatus with the
 # user's files. Gatus replaces ${NAME} with environment variables, so a $ in an
 # option is written as $$. The Supervisor token stays a variable, so it is
 # never written to the config folder
 bashio::log.info "Writing the app options to ${OPTIONS_CONFIG}"
-jq --arg user_file "$(user_file)" '
+jq --arg user_file "$(user_file)" "${ENDPOINT_JQ}"'
     def text: gsub("\\$"; "$$");
-    def conditions:
-        if (.conditions // "" | test("\\S")) then
-            .conditions | split("&&") | map(gsub("^\\s+|\\s+$"; "") | text)
-                | map(select(. != ""))
-        elif (.url | test("^https?://")) then ["[STATUS] == 200"]
+    # The conditions typed in by hand
+    def typed:
+        (.conditions // "") | split("&&")
+            | map(gsub("^\\s+|\\s+$"; "") | text) | map(select(. != ""));
+    # Gatus shows the time it took in milliseconds, so compare it with those
+    def milliseconds:
+        if endswith("ms") then .[:-2] | tonumber else (.[:-1] | tonumber) * 1000 end;
+    # What the answer has to be. Typed conditions replace the default, so they
+    # can check for another status
+    def answer:
+        if is_http and (.status // "") != "" then {
+            "200 OK": ["[STATUS] == 200"],
+            "Any success (200-299)": ["[STATUS] >= 200", "[STATUS] < 300"],
+            "Login needed (401 or 403)": ["[STATUS] == any(401, 403)"],
+            "Not found (404)": ["[STATUS] == 404"],
+            "No server error (below 500)": ["[STATUS] >= 100", "[STATUS] < 500"],
+            "Any answer": ["[STATUS] >= 100"]
+        }[.status]
+        elif typed != [] then []
+        elif is_http then ["[STATUS] == 200"]
         else ["[CONNECTED] == true"]
         end;
+    def conditions:
+        answer
+        + (if (.response_time // "") != "" then
+            ["[RESPONSE_TIME] < \(.response_time | milliseconds)"] else [] end)
+        + (if has_certificate and (.certificate // "") != "" then
+            ["[CERTIFICATE_EXPIRATION] > \((.certificate | split(" ")[0] | tonumber) * 24)h"]
+        else [] end)
+        + typed;
     . as $options
     | {
         "skip-invalid-config-update": true,
@@ -118,7 +174,7 @@ jq --arg user_file "$(user_file)" '
     else {
         endpoints: [$options.endpoints[] | {
             name: (.name | text),
-            url: (.url | text),
+            url: (address | text),
             conditions: conditions
         }
         + (if (.group // "") != "" then {group: (.group | text)} else {} end)
