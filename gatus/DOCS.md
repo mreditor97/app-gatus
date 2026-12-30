@@ -99,7 +99,7 @@ In the Gatus files, add `alerts: [{type: homeassistant, send-on-resolved: true}]
 Home Assistant has its own [Gatus integration][ha-gatus], which adds a sensor for each endpoint. With
 `homeassistant_alerts` on, the app tells Home Assistant about Gatus, so the integration shows up under
 **Settings** → **Devices & services** as discovered. Add it, and enter the URL from the app log, which looks like
-`http://5519ca89-gatus:8090` (the first part depends on the app repository).
+`http://56c88091-gatus:8090` (the first part depends on the app repository it was installed from).
 
 Home Assistant doesn't fill the URL in by itself yet, as its Gatus integration doesn't read it from the app.
 
